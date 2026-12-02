@@ -1,4 +1,4 @@
-
+import { recordDecoderFallback } from './decoderFallbackLog';
 
 /** Matches ClipMediaPool's <video> element budget so export and preview scale similarly. */
 export const DEFAULT_MAX_DECODER_CURSORS = 8;
@@ -79,10 +79,11 @@ export class DecoderCursorPool {
         const cursor = await this.openCursor(key, sourceTimeSec);
         entry = { cursor, lastSourceTime: sourceTimeSec };
         this.cursors.set(key, entry);
-      } catch {
+      } catch (error) {
         // Codec/container the decoder can't handle — caller falls back to the
         // <video> path for this key for the rest of the session.
         this.unsupported.add(key);
+        recordDecoderFallback(key, error);
         return null;
       }
     }

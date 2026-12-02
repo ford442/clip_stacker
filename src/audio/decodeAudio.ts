@@ -12,6 +12,8 @@
  * beat analysis, and Whisper transcription.
  */
 
+import { assertWholeFileReadable } from '../media/wholeFileLimit';
+
 /** The export premix rate (48 kHz AAC); every decode defaults to it. */
 export const DECODE_SAMPLE_RATE = 48_000;
 
@@ -53,6 +55,8 @@ async function bytesOf(source: DecodeSource, signal?: AbortSignal): Promise<Arra
     const response = await fetch(source, signal ? { signal } : undefined);
     return response.arrayBuffer();
   }
+  // decodeAudioData takes the whole file; a browser cannot hand one over above 2 GiB.
+  assertWholeFileReadable(source, 'decoding its audio');
   return source.arrayBuffer();
 }
 

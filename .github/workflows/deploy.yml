@@ -85,7 +85,15 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::$LIVE_URL never served commit $EXPECTED_SHA"; exit 1
+          echo "::error::$LIVE_URL never served commit $EXPECTED_SHA"
+          # Tell "deploy did not land" from "the directory URL serves another file".
+          if curl -fsSL "${LIVE_URL}index.html" | grep -q "name=\"clip-stacker-commit\" content=\"$EXPECTED_SHA\""; then
+            echo "::error::index.html IS the new build; the directory URL serves a different index (stale file ahead of it in the host's DirectoryIndex). See docs/delivery.md."
+          fi
+          for u in "$LIVE_URL" "${LIVE_URL}index.html"; do
+            echo "--- $u"; curl -sSI "$u" | grep -iE '^(http|content-type|last-modified|cache-control|cross-origin-opener-policy)' || true
+          done
+          exit 1
 
       - name: Live smoke
         run: npm run e2e:live -- --trace off

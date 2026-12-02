@@ -181,6 +181,8 @@ export async function copyDebugInfo(inputs: DebugInfoInputs): Promise<void> {
     setStatus(`Could not build the debug report: ${normalizeError(err)}`);
     return;
   }
+  // Dynamic: the estimate helper only matters here, so it stays out of the entry chunk.
+  const storage = await import("../utils/storageEstimate").then((m) => m.readStorageEstimate()).catch(() => null);
   const text = report.generateDebugReport({
     status,
     renderPlan,
@@ -191,6 +193,7 @@ export async function copyDebugInfo(inputs: DebugInfoInputs): Promise<void> {
     textOverlays: inputs.textOverlays,
     exportSettings,
     colorManagement,
+    storage,
     error: inputs.error ?? undefined,
   });
   try {

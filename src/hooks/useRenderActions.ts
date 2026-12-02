@@ -1,4 +1,5 @@
 import { offlineExportRefusal } from "../project/offlineClips";
+import { oversizedExportRefusal } from "../project/oversizedMedia";
 import { selectTimelineClips } from '../store/selectors';
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -95,6 +96,13 @@ export function useRenderActions(deps: RenderActionsDeps) {
     const offlineRefusal = offlineExportRefusal(tracks, clips, timelineClips);
     if (offlineRefusal) {
       renderJobStore.getState().setStatus(`Render refused: ${offlineRefusal}`);
+      return;
+    }
+    // A source over the browser's whole-file read limit cannot be mixed for
+    // audio; say so before the picture is encoded, not after.
+    const oversizedRefusal = oversizedExportRefusal(tracks, clips, timelineClips);
+    if (oversizedRefusal) {
+      renderJobStore.getState().setStatus(`Render refused: ${oversizedRefusal}`);
       return;
     }
 

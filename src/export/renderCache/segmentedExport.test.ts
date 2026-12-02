@@ -170,6 +170,25 @@ describe('runSegmentedExport — render cache', () => {
     expect(warmReport.reasons.join('\n')).toMatch(/reused/);
   });
 
+  it('a cache that cannot store (full disk) still exports every frame, identically', async () => {
+    const clips = [clip('a', 3), clip('b', 2)];
+    const uncached = harness(clips, [], { cache: null });
+    await runSegmentedExport(uncached.deps);
+
+    const inner = createMemoryCacheBackend();
+    const full = new RenderCache({
+      ...inner,
+      write: async () => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      },
+    });
+    const h = harness(clips, [], { cache: full });
+    const report = await runSegmentedExport(h.deps);
+    expect(report.framesEncoded).toBe(150);
+    expect(h.sink).toEqual(uncached.sink);
+    expect(full.usage().entries).toBe(0);
+  });
+
   it('segments start on key frames and never exceed the GOP', async () => {
     const h = harness([clip('a', 5)], []);
     await runSegmentedExport(h.deps);

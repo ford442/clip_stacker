@@ -12,6 +12,7 @@ import { serializeProject } from './serialize';
 import { projectSnapshotClips, type ProjectSnapshot } from './snapshot';
 import { isSequenceClip } from '../timeline/sequenceResolve';
 import { formatBytes } from './remoteMedia';
+import { MAX_WHOLE_FILE_BYTES } from '../media/wholeFileLimit';
 import type { RemoteUploadErrorEvent, RemoteUploadProgressEvent } from './types';
 
 export interface SerializeProjectWithMediaOptions {
@@ -34,17 +35,33 @@ function sanitizeUploadFileName(fileName: string): string {
   return fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+/**
+ * What an embed read failure says. A file goes into the project as a base64
+ * string, which a browser holds only up to a few hundred MB (and never above
+ * 2 GiB), so the failure names the file and the two ways out instead of the
+ * browser's own "could not be read".
+ */
+function embedReadError(file: File): Error {
+  return new Error(
+    `Could not read "${file.name}" (${formatBytes(file.size)}) to embed it in the project file.` +
+      (file.size > MAX_EMBED_FILE_BYTES
+        ? " A file this large cannot be embedded: save with remote storage, or save the project without embedded media and relink the file when you open it."
+        : ""),
+  );
+}
+
 async function readFileAsDataUrl(file: File): Promise<string> {
+  if (file.size > MAX_WHOLE_FILE_BYTES) throw embedReadError(file);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result !== 'string') {
-        reject(new Error(`Could not read media file: ${file.name}`));
+      if (typeof reader.result !== "string") {
+        reject(embedReadError(file));
         return;
       }
       resolve(reader.result);
     };
-    reader.onerror = () => reject(new Error(`Could not read media file: ${file.name}`));
+    reader.onerror = () => reject(embedReadError(file));
     reader.readAsDataURL(file);
   });
 }

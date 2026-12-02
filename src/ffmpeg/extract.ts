@@ -1,4 +1,4 @@
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
 import type {
   Clip,
 } from "../types";
@@ -85,7 +85,7 @@ export async function extractTrimmedVideoClip(
     await safeWriteFile(
       ffmpeg,
       inputName,
-      await fetchFile(clip.file),
+      await readInputFile(clip.file, "RIFE trimming"),
       "rife trim write input",
     );
 
@@ -175,8 +175,8 @@ export async function extractMorphFramePair(
   onStatus('Extracting morph frame pair…');
 
   try {
-    await safeWriteFile(ffmpeg, inputA, await fetchFile(clipA.file), 'morph write A');
-    await safeWriteFile(ffmpeg, inputB, await fetchFile(clipB.file), 'morph write B');
+    await safeWriteFile(ffmpeg, inputA, await readInputFile(clipA.file, "the morph transition"), 'morph write A');
+    await safeWriteFile(ffmpeg, inputB, await readInputFile(clipB.file, "the morph transition"), 'morph write B');
 
     await safeExec(
       ffmpeg,

@@ -1,4 +1,5 @@
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
+import { buildMuxAudioGraph } from "./muxAudioGraph";
 import type {
   Clip,
   ClipGroup,
@@ -6,12 +7,6 @@ import type {
   ClipTransition,
 } from "../types";
 import { getClipDuration } from "../timeline/clipTiming";
-import { audioVolumeFilterSegment } from "../audio/audioVolume";
-import {
-  audioTempoFilterSegment,
-  getClipPlaybackRate,
-} from "../timeline/playbackRate";
-import { audioReversePrefix } from "../timeline/reverseClip";
 import {
   renderTimelineAudioMixWav,
   timelineNeedsAudioPremix,
@@ -155,7 +150,7 @@ export async function remuxVideoWithMasterAudio(
   await safeWriteFile(
     ffmpeg,
     `${MASTER_AUDIO_VFS}.${ext}`,
-    await fetchFile(masterAudio.file),
+    await readInputFile(masterAudio.file, "the master audio track"),
     "mux write master audio",
   );
 
@@ -342,9 +337,12 @@ export async function muxVideoWithAudio(
     return new Blob([premixPlain], { type: "video/mp4" });
   }
 
-  // Write each clip's source file for audio extraction.
+  // Only clips that make sound are read: a muted or silent clip is a stretch
+  // of silence in the graph, so its file never enters the wasm heap.
+  const { filterComplex, sourceClipIndexes } = buildMuxAudioGraph(clips);
   const audioVfsNames: string[] = [];
-  for (const [i, clip] of clips.entries()) {
+  for (const [n, i] of sourceClipIndexes.entries()) {
+    const clip = clips[i]!;
     const ext = getSafeExtension(
       clip.file.name,
       clip.kind === "video" ? "mp4" : "mp3",
@@ -353,43 +351,13 @@ export async function muxVideoWithAudio(
     await safeWriteFile(
       ffmpeg,
       name,
-      await fetchFile(clip.file),
+      await readInputFile(clip.file, "the FFmpeg audio mux"),
       `mux write audio ${i}`,
     );
     audioVfsNames.push(name);
-    const prepProgress = 0.87 + ((i + 1) / clips.length) * 0.04;
+    const prepProgress = 0.87 + ((n + 1) / Math.max(1, sourceClipIndexes.length)) * 0.04;
     emitProgress(onProgress, "Audio mux preparation", prepProgress, false);
   }
-
-  // Build a filter_complex that trims, fades, and concatenates all audio tracks.
-  // Input 0 is the canvas video; inputs 1..N are the clip files for audio.
-  const filterParts: string[] = [];
-  const streamLabels: string[] = [];
-
-  for (const [i, clip] of clips.entries()) {
-    const inputIdx = i + 1; // 0 = canvas video
-    const trimStart = clip.trimStart;
-    const end = Number.isFinite(clip.trimEnd) ? clip.trimEnd : clip.duration;
-    const duration = getClipDuration(clip);
-    const safeAudioOut = Math.max(0, duration - clip.audioFadeOut);
-    const atempo = audioTempoFilterSegment(getClipPlaybackRate(clip));
-
-    let af = `[${inputIdx}:a]atrim=start=${trimStart}:end=${end},${audioReversePrefix(clip)}asetpts=PTS-STARTPTS${atempo}`;
-    if (clip.audioFadeIn > 0) af += `,afade=t=in:st=0:d=${clip.audioFadeIn}`;
-    if (clip.audioFadeOut > 0)
-      af += `,afade=t=out:st=${safeAudioOut}:d=${clip.audioFadeOut}`;
-    af += audioVolumeFilterSegment(clip.volume ?? 1);
-    const label = `[amux${i}]`;
-    af += label;
-    filterParts.push(af);
-    streamLabels.push(label);
-  }
-
-  filterParts.push(
-    `${streamLabels.join("")}concat=n=${streamLabels.length}:v=0:a=1[aout]`,
-  );
-
-  const filterComplex = filterParts.join(";");
 
   // Build the ffmpeg argument list.
   const inputArgs: string[] = ["-i", videoVfsName];

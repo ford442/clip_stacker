@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FileTooLargeError, MAX_WHOLE_FILE_BYTES } from '../media/wholeFileLimit';
 import { __resetDecodeAudioForTests, decodeAudio, DECODE_SAMPLE_RATE } from './decodeAudio';
 
 class FakeOffline {
@@ -54,6 +55,16 @@ describe('decodeAudio', () => {
     const controller = new AbortController();
     controller.abort();
     await expect(decodeAudio('blob:x', { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('refuses a Blob over the whole-file ceiling by name instead of failing inside the read', async () => {
+    vi.stubGlobal('OfflineAudioContext', FakeOffline);
+    const big = new File([], 'huge.mp4');
+    Object.defineProperty(big, 'size', { value: MAX_WHOLE_FILE_BYTES + 1 });
+    const read = vi.spyOn(big, 'arrayBuffer');
+    await expect(decodeAudio(big)).rejects.toBeInstanceOf(FileTooLargeError);
+    await expect(decodeAudio(big)).rejects.toThrow(/"huge\.mp4".*decoding its audio/);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('rejects when the browser has no OfflineAudioContext', async () => {

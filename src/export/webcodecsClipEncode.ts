@@ -2,6 +2,7 @@
  * Sequential per-clip WebCodecs encode (VideoDecoder hot path + HTMLVideo fallback).
  */
 
+import { recordDecoderFallback } from '../media/decoderFallbackLog';
 import type { Clip } from '../types';
 import { constantRateOutputElapsed, getClipPlaybackRate } from '../timeline/playbackRate';
 import { DEFAULT_FINISHING, type FinishingSettings } from '../finishing/finishing';
@@ -78,8 +79,11 @@ export async function encodeVideoFrames(
       clipGlobalStartSec,
       overlayPass,
     );
-  } catch {
-    // Fall through to the HTMLVideoElement capture path below.
+  } catch (error) {
+    // Fall through to the HTMLVideoElement capture path below — loudly: a
+    // clip that silently loses the decoder path is slower and, for media the
+    // element cannot play, black.
+    recordDecoderFallback(`export:${clip.title}`, error);
   }
 
   const video = document.createElement('video');

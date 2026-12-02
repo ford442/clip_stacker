@@ -187,4 +187,73 @@ describe('useAutoSave', () => {
     });
     expect(localStorage.getItem(AUTO_SAVE_STORAGE_KEY)).toBeNull();
   });
+
+  describe('when browser storage is full', () => {
+    /** An in-memory `localStorage` that refuses writes the way a full origin does. */
+    function stubLimitedStorage(refuses: (key: string, value: string) => boolean) {
+      const items = new Map<string, string>();
+      const storage = {
+        refusals: 0,
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (refuses(key, value)) {
+            storage.refusals++;
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+          }
+          items.set(key, value);
+        },
+        removeItem: (key: string) => void items.delete(key),
+        clear: () => items.clear(),
+        key: (index: number) => [...items.keys()][index] ?? null,
+        get length() {
+          return items.size;
+        },
+      };
+      vi.stubGlobal('localStorage', storage);
+      return storage;
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('retries without the embedded media, so the edit is still recoverable', async () => {
+      // An origin that has room for a project's metadata but not for its clips.
+      stubLimitedStorage((key, value) => key === AUTO_SAVE_STORAGE_KEY && value.includes('data:'));
+      editorStore.getState().setClips([makeClip('a')]);
+      await mount();
+      await flushSave();
+      const session = readAutoSaveSession()!;
+      expect(session.project.mediaMode).toBe('metadata');
+      expect(session.project.clips).toHaveLength(1);
+      expect(session.project.clips[0]?.sourceMediaDataUrl).toBeUndefined();
+    });
+
+    it('never throws when even the metadata does not fit, and saves once there is room', async () => {
+      let full = true;
+      const storage = stubLimitedStorage((key) => full && key === AUTO_SAVE_STORAGE_KEY);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      editorStore.getState().setClips([makeClip('a')]);
+      await mount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(AUTO_SAVE_DEBOUNCE_MS + 10);
+      });
+      // The embedded write and the metadata-only retry were both refused (the
+      // save is async: wait for it rather than assuming it has run).
+      await vi.waitFor(() => expect(storage.refusals).toBe(2));
+      // Nothing was written, the editor is intact, and the failure did not escape.
+      expect(storage.getItem(AUTO_SAVE_STORAGE_KEY)).toBeNull();
+      expect(editorStore.getState().clips).toHaveLength(1);
+      expect(warn).not.toHaveBeenCalledWith('Autosave failed:', expect.anything());
+
+      // The failed save is not remembered as saved: the next edit writes.
+      full = false;
+      await act(async () => {
+        editorStore.getState().setCaptions(CAPTIONS);
+      });
+      await flushSave();
+      expect(readAutoSaveSession()!.project.captions).toHaveLength(1);
+      warn.mockRestore();
+    });
+  });
 });

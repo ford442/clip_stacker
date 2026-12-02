@@ -13,7 +13,7 @@
     "predev": "node scripts/sync-ffmpeg-core.mjs --if-stale",
     "dev": "vite",
     "prebuild": "node scripts/sync-ffmpeg-core.mjs --if-stale",
-    "build": "vite build && node scripts/check-bundle-size.mjs && node scripts/utf16-dual-encode.mjs",
+    "build": "vite build && node scripts/check-bundle-size.mjs && node scripts/check-dist-cache.mjs && node scripts/utf16-dual-encode.mjs",
     "build:utf16": "node scripts/utf16-dual-encode.mjs --force",
     "sync:ffmpeg-core": "node scripts/sync-ffmpeg-core.mjs",
     "preview": "vite preview",

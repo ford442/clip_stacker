@@ -116,6 +116,29 @@ describe("project - serializeProjectWithMedia", () => {
       expect(onEmbedWarning.mock.calls[0]![0]).toContain("clip1.mp4");
     });
 
+    it("says which file cannot be embedded and what to do, when it is over a browser's read limit", async () => {
+      const clip = createTestClip("huge", 5);
+      Object.defineProperty(clip.file, "size", { value: 3 * 1024 ** 3, configurable: true });
+
+      const save = serializeProjectWithMedia(createProjectSnapshot({ clips: [clip] }), { mediaMode: "embed" });
+      await expect(save).rejects.toThrow(/Could not read "huge\.mp4" \(3\.0 GB\)/);
+      await expect(save).rejects.toThrow(/remote storage.*without embedded media/);
+    });
+
+    it("still uploads that file when a media client is provided", async () => {
+      const clip = createTestClip("huge", 5);
+      Object.defineProperty(clip.file, "size", { value: 3 * 1024 ** 3, configurable: true });
+      const mediaClient = {
+        uploadMedia: vi.fn().mockResolvedValue("https://example.com/huge.mp4"),
+      } as unknown as ContaboStorageManagerClient;
+
+      const project = await serializeProjectWithMedia(createProjectSnapshot({ clips: [clip] }), {
+        mediaMode: "embed",
+        mediaClient,
+      });
+      expect(project.clips[0]!.sourceMediaUrl).toBe("https://example.com/huge.mp4");
+    });
+
     it("uploads an oversized file to remote storage instead of embedding when a media client is provided", async () => {
       const clip = createLargeClip("clip1");
       const onEmbedWarning = vi.fn();

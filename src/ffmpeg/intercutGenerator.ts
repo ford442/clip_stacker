@@ -1,4 +1,4 @@
-import { fetchFile } from '@ffmpeg/util';
+import { readInputFile } from './inputFile';
 import { DEFAULT_EXPORT_SETTINGS, type Clip } from '../types';
 import {
   clipHasSourceAudio,
@@ -543,20 +543,20 @@ export async function generateIntercutClip(
   await safeWriteFile(
     ffmpeg,
     vfsNameA,
-    await fetchFile(config.clipA.file),
+    await readInputFile(config.clipA.file, 'the intercut generator'),
     'intercut write clip A',
   );
   await safeWriteFile(
     ffmpeg,
     vfsNameB,
-    await fetchFile(config.clipB.file),
+    await readInputFile(config.clipB.file, 'the intercut generator'),
     'intercut write clip B',
   );
   if (config.clipC && vfsNameC) {
     await safeWriteFile(
       ffmpeg,
       vfsNameC,
-      await fetchFile(config.clipC.file),
+      await readInputFile(config.clipC.file, 'the intercut generator'),
       'intercut write clip C',
     );
   }

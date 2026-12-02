@@ -19,7 +19,6 @@ const DEMO_TOTAL_SECONDS = 12;
 const OPTIONAL_REQUESTS: RegExp[] = [
   /\/wasm\/whisper[^/]*$/,
   /(cdn\.jsdelivr\.net|unpkg\.com)\/.*@ffmpeg\/core/,
-  /\/favicon\.ico$/,
 ];
 
 interface Problems {
@@ -129,6 +128,64 @@ test('load is clean and names its build', async ({ page }) => {
   test.info().annotations.push({ type: 'commit', description: commit! }, { type: 'build', description: build! });
   await page.waitForLoadState('networkidle');
   expectClean(problems);
+});
+
+/** Apache's rules (public/.htaccess) only exist on a deployed host, not under `vite preview`. */
+const onDeployedHost = (): boolean => Boolean(process.env.LIVE_URL) && !/\/\/(localhost|127\.0\.0\.1)\b/.test(process.env.LIVE_URL!);
+
+/**
+ * What a returning user's browser is told. Each of these shipped wrong once
+ * and passed every other check: the staging directory URL served a stale
+ * UTF-16 index while /index.html was current, COOP went out twice (an invalid
+ * value, so no cross-origin isolation), Cache-Control twice, and the 2-day
+ * default kept the unhashed entries stale after a deploy.
+ */
+test('delivery: directory URL, headers sent once, cache and compression', async ({ request }) => {
+  test.skip(!onDeployedHost(), 'public/.htaccess is only in play on the deployed host');
+  const dir = await request.get('./');
+  const index = await request.get('./index.html');
+  expect(dir.ok() && index.ok(), 'both URLs answer').toBe(true);
+  // A boolean, not a body diff: two whole pages make an unreadable failure.
+  expect(
+    (await dir.text()) === (await index.text()),
+    `the directory URL must serve index.html; it served ${dir.headers()['content-type']} ` +
+      `last modified ${dir.headers()['last-modified']} (a stale index listed ahead of it? docs/delivery.md)`,
+  ).toBe(true);
+
+  const count = (res: typeof dir, name: string) => res.headersArray().filter((h) => h.name.toLowerCase() === name).length;
+  const values = (res: typeof dir, name: string) =>
+    res.headersArray().filter((h) => h.name.toLowerCase() === name).map((h) => h.value);
+
+  for (const [label, res] of [['/', dir], ['/index.html', index]] as const) {
+    for (const header of ['cross-origin-opener-policy', 'cross-origin-embedder-policy', 'content-security-policy']) {
+      expect(count(res, header), `${label}: ${header} sent once`).toBe(1);
+    }
+    expect(values(res, 'cache-control'), `${label}: revalidates`).toEqual(['no-cache']);
+    expect(count(res, 'expires'), `${label}: no Expires beside no-cache`).toBe(0);
+    expect(res.headers()['content-type'], `${label}: not UTF-16`).not.toMatch(/utf-?16/i);
+  }
+
+  // A hashed asset is immutable; the wasm modules revalidate; all of it is compressed.
+  const html = await index.text();
+  const script = /<script[^>]+type="module"[^>]+src="\.\/(assets\/[^"]+)"/.exec(html)?.[1];
+  const css = /<link[^>]+rel="stylesheet"[^>]+href="\.\/(assets\/[^"]+)"/.exec(html)?.[1];
+  expect(script, 'module entry in index.html').toBeTruthy();
+  expect(css, 'stylesheet in index.html').toBeTruthy();
+  const compressed = (res: typeof dir) => ['br', 'gzip'].includes(res.headers()['content-encoding'] ?? '');
+  for (const asset of [script!, css!]) {
+    const res = await request.get(`./${asset}`);
+    expect(res.ok(), asset).toBe(true);
+    expect(values(res, 'cache-control'), `${asset}: immutable`).toEqual(['public, max-age=31536000, immutable']);
+    expect(count(res, 'expires'), `${asset}: no Expires`).toBe(0);
+    expect(compressed(res), `${asset}: compressed`).toBe(true);
+  }
+  for (const rel of ['wasm/media_engine.wasm', 'wasm/media_engine.js', 'worklets/audio-fx-processor.js']) {
+    const res = await request.get(`./${rel}`);
+    expect(res.ok(), rel).toBe(true);
+    expect(values(res, 'cache-control'), `${rel}: revalidates`).toEqual(['no-cache']);
+  }
+  expect(compressed(await request.get('./wasm/media_engine.wasm')), 'wasm compressed').toBe(true);
+  expect(compressed(await request.get('./fonts/Roboto-Regular.ttf')), 'fonts compressed').toBe(true);
 });
 
 test('demo → scrub → split → ripple delete → undo → title → render', async ({ page }) => {

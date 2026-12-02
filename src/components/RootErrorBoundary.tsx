@@ -38,6 +38,8 @@ export class RootErrorBoundary extends Component<{ children: ReactNode }, RootEr
     let text: string;
     try {
       const { generateDebugReport } = await import('../actions/debugReport');
+      const { readStorageEstimate } = await import('../utils/storageEstimate');
+      const storage = await readStorageEstimate().catch(() => null);
       const settings = settingsStore.getState();
       const job = renderJobStore.getState();
       const editor = editorStore.getState();
@@ -51,6 +53,7 @@ export class RootErrorBoundary extends Component<{ children: ReactNode }, RootEr
         textOverlays: editor.textOverlays,
         exportSettings: settings.exportSettings,
         colorManagement: settings.colorManagement,
+        storage,
         error: crash,
       });
     } catch (reportError) {

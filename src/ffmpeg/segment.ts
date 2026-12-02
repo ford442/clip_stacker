@@ -1,4 +1,4 @@
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
 import {
   clearFfmpegLogs,
   ensureFfmpeg,
@@ -66,7 +66,7 @@ export async function cutSegmentWithFfmpeg(
 
   onStatus(`${mode === "copy" ? "Copying" : "Re-encoding"} ${startSec.toFixed(2)}–${endSec.toFixed(2)}s of "${file.name}"…`);
   try {
-    await safeWriteFile(ffmpeg, inputName, await fetchFile(file), "segment write input");
+    await safeWriteFile(ffmpeg, inputName, await readInputFile(file, "segment cutting"), "segment write input");
     await safeExec(
       ffmpeg,
       buildSegmentCutArgs(inputName, outputName, startSec, endSec, mode, audioOnly),
