@@ -1,4 +1,4 @@
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
 import type {
   Clip,
   ExportSettings,
@@ -148,7 +148,7 @@ export async function mergeClips(
     await safeWriteFile(
       ffmpeg,
       clip.inputName!,
-      await fetchFile(clip.file),
+      await readInputFile(clip.file, "the FFmpeg render"),
       `write input ${index}`,
     );
     const prepProgress = 0.03 + ((index + 1) / workingClips.length) * 0.09;

@@ -1,4 +1,4 @@
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
 import type {
   Clip,
   VideoOutputFormat,
@@ -97,7 +97,7 @@ export async function muxProcessedVideoWithSourceAudio(
       await safeWriteFile(
         ffmpeg,
         sourceInputName,
-        await fetchFile(clip.file),
+        await readInputFile(clip.file, "restoring source audio"),
         "processed video write source audio",
       );
 

@@ -75,6 +75,7 @@ describe('DecoderCursorPool', () => {
   });
 
   it('marks a key unsupported when the cursor cannot open, and stops retrying', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const open = vi.fn(async () => {
       throw new Error('no demuxer');
     });
@@ -84,6 +85,13 @@ describe('DecoderCursorPool', () => {
     expect(pool.isUnsupported('webm')).toBe(true);
     expect(await pool.frameAt('webm', 1)).toBeNull();
     expect(open).toHaveBeenCalledTimes(1);
+
+    // The fallback to <video> is logged once, with the key and the reason: a
+    // layer that silently loses the decoder path is otherwise invisible.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('webm');
+    expect(String(warn.mock.calls[0]![1])).toContain('no demuxer');
+    warn.mockRestore();
   });
 
   it('caps live cursors and evicts the eldest', async () => {

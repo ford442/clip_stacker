@@ -1,5 +1,5 @@
 import { NO_AUDIO_STREAM_RE } from "./core";
-import { fetchFile } from "@ffmpeg/util";
+import { readInputFile } from "./inputFile";
 import type {
   Clip,
 } from "../types";
@@ -69,7 +69,7 @@ export async function extractAudioToWav(
     await safeWriteFile(
       ffmpeg,
       inputName,
-      await fetchFile(clip.file),
+      await readInputFile(clip.file, "audio extraction"),
       "extract write input",
     );
 

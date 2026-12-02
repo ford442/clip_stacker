@@ -79,10 +79,11 @@ export class DecoderCursorPool {
         const cursor = await this.openCursor(key, sourceTimeSec);
         entry = { cursor, lastSourceTime: sourceTimeSec };
         this.cursors.set(key, entry);
-      } catch {
+      } catch (error) {
         // Codec/container the decoder can't handle — caller falls back to the
         // <video> path for this key for the rest of the session.
         this.unsupported.add(key);
+        console.warn(`[decoder] ${key} fell back to <video>:`, error);
         return null;
       }
     }
