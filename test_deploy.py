@@ -7,7 +7,7 @@ import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from deploy import build_zip, should_skip_upload
+from deploy import build_zip, is_size_skippable, should_skip_upload
 
 
 class ShouldSkipUploadTests(unittest.TestCase):
@@ -27,7 +27,30 @@ class ShouldSkipUploadTests(unittest.TestCase):
         self.assertTrue(should_skip_upload("assets/index-B0KNsOdR.js", 120034, remote))
         self.assertTrue(should_skip_upload("assets/finishing-DfNR4ipM.js", 8000, remote))
         self.assertTrue(should_skip_upload("assets/index-Pg1qg2yp.css", 44000, remote))
-        self.assertTrue(should_skip_upload("wasm/media_engine.wasm", 90000, remote))
+        # Not content-addressed: a rebuilt wasm / glue / worklet / document that
+        # keeps its byte size must still be uploaded.
+        self.assertFalse(should_skip_upload("wasm/media_engine.wasm", 90000, remote))
+        self.assertFalse(should_skip_upload("wasm/media_engine.js", 12000, {"wasm/media_engine.js": 12000}))
+        self.assertFalse(should_skip_upload("worklets/audio-fx-processor.js", 500, {"worklets/audio-fx-processor.js": 500}))
+        self.assertFalse(should_skip_upload("drive-auth.html", 900, {"drive-auth.html": 900}))
+
+    def test_pinned_binaries_are_still_size_skipped(self):
+        remote = {
+            "ffmpeg-core/ffmpeg-core.wasm": 32_232_377,
+            "ffmpeg-core-mt/ffmpeg-core.wasm": 32_718_357,
+            "fonts/Roboto-Regular.ttf": 515100,
+            "demo/demo-clip-a.mp4": 196283,
+        }
+        for rel, size in remote.items():
+            self.assertTrue(should_skip_upload(rel, size, remote), rel)
+            self.assertFalse(should_skip_upload(rel, size + 1, remote), rel)
+
+    def test_only_vite_named_assets_count_as_hashed(self):
+        for rel in ("assets/main-My0YeMGK.js", "assets/fxGraph-70-1o78h.js", "assets/index-LO9_ZiCF.css"):
+            self.assertTrue(is_size_skippable(rel), rel)
+        for rel in ("assets/utf16-boot.js", "assets/main-My0YeMGK.1ijs", "wasm/media_engine_fx.wasm",
+                    "ffmpeg-core.js", "index.html", ".htaccess"):
+            self.assertFalse(is_size_skippable(rel), rel)
 
     def test_hashed_asset_uploads_when_size_differs_or_is_absent(self):
         remote = {"assets/index-B0KNsOdR.js": 120034}
@@ -66,9 +89,9 @@ class ShouldSkipUploadTests(unittest.TestCase):
             self.assertIn("assets/finishing-DfNR4ipM.js", names)
             self.assertNotIn("assets/index-B0KNsOdR.js", names)
             text = log.getvalue()
-            self.assertIn(f"! index.html ({index.stat().st_size} bytes, always upload)", text)
+            self.assertIn(f"! index.html ({index.stat().st_size} bytes, not content-addressed: always upload)", text)
             self.assertIn(
-                f"! assets/utf16-boot.js ({boot.stat().st_size} bytes, always upload)",
+                f"! assets/utf16-boot.js ({boot.stat().st_size} bytes, not content-addressed: always upload)",
                 text,
             )
             self.assertIn(

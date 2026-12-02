@@ -19,20 +19,23 @@ Actual FTP/SFTP credentials never leave the VPS.
 Requirements:
   pip install requests
 
-Size equality is not content equality for the unhashed entry files
-(index.html, assets/utf16-boot.js, .htaccess). utf16-boot.js is the real
-module entry: its ENTRY_UTF8 / ENTRY_UTF16 strings are fixed-width Vite
-hashes, so a new build often keeps the same byte size. Those paths are
-always uploaded. Hashed assets, wasm, and media are still size-skipped.
+Size equality is content equality only for content-hashed assets and the
+pinned third-party binaries (FFmpeg cores, fonts, demo media). Everything else
+(index.html, drive-auth.html, .htaccess, assets/utf16-boot.js, wasm/,
+worklets/) is uploaded on every deploy, so a rebuilt file that keeps its byte
+size still reaches the server. See ALWAYS_UPLOAD_PATHS / is_size_skippable.
 
-After this fix, confirm the host's directory index is the uploaded
-index.html and remove any extra UTF-16 index (index.html.utf16, type-map,
-MultiViews). This script does not delete remote files; a stale directory
-index keeps serving the old document at the directory URL.
+This script does not delete remote files. The staging host once served a
+stale UTF-16 index at the directory URL while /index.html was current;
+public/.htaccess now maps the bare directory to index.html, and
+e2e/live.spec.ts fails when the two differ (docs/delivery.md). If that ever
+recurs, remove the extra index on the host (index.html.utf16, a type map,
+MultiViews).
 """
 
 import io
 import os
+import re
 import sys
 import time
 import zipfile
@@ -101,25 +104,51 @@ def fetch_remote_sizes(target_folder, target_site="test"):
     return {}
 
 
-# Stable filenames. A Vite hash inside them is a fixed width, so rewriting
-# the entry does not change the byte size. Size equality is not content
-# equality here; assets/utf16-boot.js is the real module entry.
+# Size equality is content equality only when the name carries a content hash
+# or the file is a pinned third-party binary. Everything else is uploaded on
+# every deploy, so a rebuilt file that happens to keep its byte size still
+# reaches the server:
+#   - index.html, drive-auth.html, .htaccess (unhashed documents),
+#   - assets/utf16-boot.js (the unhashed module entry; its ENTRY_UTF8 /
+#     ENTRY_UTF16 strings swap a fixed-width Vite hash),
+#   - wasm/ (the glue and the module are a pair and are rebuilt in place),
+#   - worklets/ (a plain script served from a stable URL).
+# These are small (a few hundred kB together) and the host revalidates them on
+# every use (public/.htaccess), so the extra bytes cost one upload.
 ALWAYS_UPLOAD_PATHS = frozenset({
     "index.html",
     "assets/utf16-boot.js",
     ".htaccess",
 })
 
+# Vite's `<name>-<8 char hash>.<ext>` output. Matches the immutable-cache
+# pattern in public/.htaccess (scripts/check-dist-cache.mjs ties the two).
+HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$")
+
+# Trees whose files never change in place: the FFmpeg cores are pinned by
+# FFMPEG_CORE_VERSION (a bump changes their size by megabytes and they are
+# 65 MB, which is why size-skipping them matters), fonts and demo media are
+# committed binaries.
+SIZE_SKIP_PREFIXES = ("ffmpeg-core/", "ffmpeg-core-mt/", "fonts/", "demo/")
+
+
+def is_size_skippable(rel_posix: str) -> bool:
+    """True for paths where an equal byte size means equal content."""
+    rel = rel_posix.replace("\\", "/")
+    if rel in ALWAYS_UPLOAD_PATHS:
+        return False
+    return bool(HASHED_ASSET.match(rel)) or rel.startswith(SIZE_SKIP_PREFIXES)
+
 
 def should_skip_upload(rel_posix: str, local_size: int, remote_sizes: dict[str, int]) -> bool:
     """True when the remote copy can stay because its byte size matches.
 
-    Never size-skips the unhashed entry files in ALWAYS_UPLOAD_PATHS, even
-    when the remote size equals local_size. Every other path (hashed
-    assets, wasm, media) is skipped on a size match.
+    Only content-addressed and pinned paths are ever skipped (see
+    is_size_skippable); every other path is uploaded even when the remote size
+    equals local_size.
     """
     rel = rel_posix.replace("\\", "/")
-    if rel in ALWAYS_UPLOAD_PATHS:
+    if not is_size_skippable(rel):
         return False
     return remote_sizes.get(rel) == local_size
 
@@ -139,16 +168,14 @@ def build_zip(build_path: Path, skip_sizes=None) -> bytes:
                 continue
             rel_s = str(rel).replace("\\", "/")
             local_size = file.stat().st_size
-            # Size equality is not content equality for the unhashed entry
-            # files. utf16-boot.js is the real module entry: ENTRY_UTF8 /
-            # ENTRY_UTF16 swap a fixed-width Vite hash and the file stays
-            # the same number of bytes.
+            # See is_size_skippable: only hashed assets and pinned binaries
+            # are ever left out of the archive.
             if should_skip_upload(rel_s, local_size, sizes):
                 print(f"  = {rel_s} ({local_size} bytes, unchanged)")
                 continue
             zf.write(file, rel_s)
-            if rel_s in ALWAYS_UPLOAD_PATHS:
-                print(f"  ! {rel_s} ({local_size} bytes, always upload)")
+            if not is_size_skippable(rel_s):
+                print(f"  ! {rel_s} ({local_size} bytes, not content-addressed: always upload)")
             else:
                 print(f"  + {rel_s}")
     return buf.getvalue()

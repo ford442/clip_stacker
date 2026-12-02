@@ -1,5 +1,25 @@
+# Served from dist/ by Apache (deploy.py always re-uploads this file).
+#
+# Every directive below belongs to the `FileInfo` override class (Header,
+# <FilesMatch>, mod_rewrite, AddCharset, AddOutputFilterByType), the class the
+# staging host is known to allow. `DirectoryIndex`, `Options` and
+# `ExpiresActive` need other classes, and a directive the host does not allow
+# answers every request in the directory with a 500. src/utils/htaccess.test.ts
+# keeps this file inside that allow-list; docs/delivery.md has the rationale and
+# the evidence behind each rule.
+
 <IfModule mod_headers.c>
+    # Isolation and CSP. The host adds its own Cross-Origin-Opener-Policy to
+    # every site, and `Header always` writes a different table than a plain
+    # `Header`, so one `always set` sent the header twice. Browsers read
+    # "same-origin, same-origin" as invalid, ignore it, and the page is not
+    # cross-origin isolated (no SharedArrayBuffer). Clear both tables, then set
+    # the header once; `always` keeps it on error responses too.
+    Header unset Cross-Origin-Opener-Policy
+    Header always unset Cross-Origin-Opener-Policy
     Header always set Cross-Origin-Opener-Policy "same-origin"
+    Header unset Cross-Origin-Embedder-Policy
+    Header always unset Cross-Origin-Embedder-Policy
     Header always set Cross-Origin-Embedder-Policy "require-corp"
     # Sign-in document only. The app stays same-origin + require-corp so
     # SharedArrayBuffer and multi-threaded FFmpeg keep working. This page
@@ -7,15 +27,68 @@
     # Results come back on a same-origin BroadcastChannel. A closed popup
     # is not a failure.
     <Files "drive-auth.html">
+        Header unset Cross-Origin-Opener-Policy
         Header always unset Cross-Origin-Opener-Policy
         Header always set Cross-Origin-Opener-Policy "unsafe-none"
+        Header unset Cross-Origin-Embedder-Policy
         Header always unset Cross-Origin-Embedder-Policy
     </Files>
+    Header unset Content-Security-Policy
+    Header always unset Content-Security-Policy
     Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://accounts.google.com/gsi/client https://apis.google.com; frame-src https://accounts.google.com/gsi/ https://docs.google.com https://content.googleapis.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' blob: data:; font-src 'self'; media-src 'self' blob: data: https:; connect-src 'self' blob: https: wss:;"
-    # Ensure browsers pick up new hashed JS/CSS after each deploy.
-    <FilesMatch "^index\.html$">
-        Header always set Cache-Control "no-cache, no-store, must-revalidate"
+
+    # Caching. Plain `Header set` (not `always`) on purpose: mod_expires, which
+    # the host runs with a 10 minute HTML / 2 day default, leaves a response
+    # alone once Cache-Control is already there. With `always` it added its own
+    # max-age as a second Cache-Control header. Expires is dropped so the two
+    # never disagree.
+    #
+    # 1. Anything that is not content-addressed revalidates on every use (a 304
+    #    costs one round trip): the HTML entries (index.html, drive-auth.html),
+    #    the unhashed utf16-boot.js entry, the wasm glue and modules under wasm/,
+    #    the AudioWorklet, and the FFmpeg cores. A stale copy of one of these next
+    #    to a new build is a crash, not a cosmetic problem. `no-cache` rather than
+    #    `no-store`, which would also keep the page out of the back/forward cache.
+    <FilesMatch "\.(html|js|mjs|wasm)$">
+        Header set Cache-Control "no-cache"
+        Header unset Expires
     </FilesMatch>
+    # 2. Vite's output is named <name>-<8 character hash>.<ext> and only lives in
+    #    assets/, so a URL never changes meaning: cache it for a year. This block
+    #    comes second so it overrides the revalidate rule above for those files.
+    #    scripts/check-dist-cache.mjs fails the build if a file outside assets/
+    #    matches this pattern or one inside assets/ does not.
+    <FilesMatch "^.+-[A-Za-z0-9_-]{8}\.(js|css)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+        Header unset Expires
+    </FilesMatch>
+</IfModule>
+
+# The directory URL is the one people open, and a host that lists another file
+# ahead of index.html in its DirectoryIndex (the staging host served a UTF-16
+# document from an old build at /) never reaches ours. Map the bare directory to
+# index.html directly. mod_rewrite is FileInfo; `DirectoryIndex` would not be.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^$ index.html [L]
+</IfModule>
+
+# Compression. The cores are 65 MB raw and the wasm modules compress well; fonts
+# are not compressed by the host. Brotli first (smaller), gzip for the rest.
+<IfModule mod_filter.c>
+    <IfModule mod_brotli.c>
+        # The host's own DEFLATE filter sits ahead of this one in the chain and
+        # would win for a client that accepts both. Skip it for clients that
+        # take Brotli; everyone else still gets gzip. Only inside this guard,
+        # so a host without mod_brotli never withholds compression.
+        <IfModule mod_setenvif.c>
+            SetEnvIfNoCase Accept-Encoding "\bbr\b" no-gzip
+        </IfModule>
+        AddOutputFilterByType BROTLI_COMPRESS text/html text/css text/javascript application/javascript application/x-javascript application/json application/wasm image/svg+xml font/ttf font/otf application/vnd.ms-fontobject
+    </IfModule>
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/x-javascript application/json application/wasm image/svg+xml font/ttf font/otf application/vnd.ms-fontobject
+    </IfModule>
 </IfModule>
 
 # Stylesheets are UTF-8. Without a charset a browser decodes a linked stylesheet

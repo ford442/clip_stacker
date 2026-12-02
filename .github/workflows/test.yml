@@ -108,6 +108,37 @@ jobs:
             test-results/
           retention-days: 7
 
+  delivery:
+    # What reaches the browser: public/.htaccess on a real Apache modelled on
+    # the staging host (duplicate COOP, double Cache-Control, a stale directory
+    # index and missing compression all passed every other job), and the
+    # deploy script's upload rules. No build or npm install needed.
+    name: Delivery rules (.htaccess on Apache, deploy script)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Install Apache (headers, expires, deflate, brotli and rewrite modules)
+        run: |
+          if [ ! -x /usr/sbin/apache2 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends apache2
+          fi
+          /usr/sbin/apache2 -v
+
+      - name: .htaccess behaves on Apache
+        run: node scripts/check-htaccess-apache.mjs --require
+
+      - name: Deploy script upload rules
+        run: |
+          python3 -m pip install --quiet requests
+          python3 -m unittest test_deploy -v
+
   wasm:
     name: Build WASM modules
     runs-on: ubuntu-latest
