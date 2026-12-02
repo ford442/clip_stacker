@@ -20,6 +20,7 @@ configuration adds headers and a directory index that the repository cannot see;
 | Unhashed entry files (`utf16-boot.js`, wasm glue, the worklet, the FFmpeg cores) cached for two days next to a new build | Host default expiry. A stale copy of one of these beside a new build is a crash, not a cosmetic bug. | `no-cache` (revalidate, 304 when unchanged) for `html`, `js`, `mjs`, `wasm`. Not `no-store`: that would also keep the page out of the back/forward cache. |
 | Hashed assets cached only for the host default (2 days), not marked `immutable` | Same default. | `public, max-age=31536000, immutable` for `<name>-<8 chars>.(js|css)`. Declared after the `no-cache` rule so it wins for those files. |
 | Fonts sent raw and no Brotli anywhere | The host runs DEFLATE for text and wasm only (not fonts), and its filter sits **ahead** of ours, so a client that accepts both still got gzip. | `AddOutputFilterByType` BROTLI then DEFLATE; `SetEnvIfNoCase Accept-Encoding "\bbr\b" no-gzip` inside the `mod_brotli` guard, so a host without Brotli never withholds compression. |
+| `HEAD` of a compressed file fails in Chrome with `ERR_CONTENT_DECODING_FAILED` (curl over HTTP/2: `PROTOCOL_ERROR`); the FFmpeg core probe broke the live smoke | Over HTTP/2 the host's DEFLATE / Brotli filter still emits the encoder's header bytes as DATA on a bodiless `HEAD` reply. | `SetEnvIfNoCase Request_Method "^HEAD$" no-gzip no-brotli`: a `HEAD` is answered unencoded (same `Content-Type`, which is all the probe reads). The Apache rig asserts it. |
 | `/` served an old UTF-16 document while `/index.html` was current | A stale file (an `index.html.utf16` copy or a type map) listed ahead of `index.html` in the host's `DirectoryIndex`. | `RewriteRule ^$ index.html [L]`. `DirectoryIndex` would be the obvious fix but belongs to another override class (below). |
 | CSS decoded as mojibake when the page was UTF-16 | A linked stylesheet takes the encoding of the page that links it. | `AddCharset UTF-8 .css` |
 | `GET /favicon.ico` 404 on every load | No icon declared. | `index.html` links `favicon.svg` (and the live smoke no longer tolerates a 404). |
@@ -89,6 +90,9 @@ than `/index.html` is the stale-index problem: remove the extra index on the hos
 files, so that clean-up is manual.
 
 ## Rollback
+
+Rolling back a whole release (not just this file) is in `docs/release.md`.
+
 
 Every directive is `FileInfo` class and wrapped in `<IfModule>` where it needs a
 module, so a 500 is not expected. If the host does answer with one, bisect by

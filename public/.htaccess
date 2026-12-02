@@ -86,6 +86,13 @@
         </IfModule>
         AddOutputFilterByType BROTLI_COMPRESS text/html text/css text/javascript application/javascript application/x-javascript application/json application/wasm image/svg+xml font/ttf font/otf application/vnd.ms-fontobject
     </IfModule>
+    # Never compress a HEAD: over HTTP/2 the host's DEFLATE still sends the
+    # gzip header as DATA on a bodiless response, which Chrome fails with
+    # ERR_CONTENT_DECODING_FAILED (curl: PROTOCOL_ERROR). The FFmpeg core's
+    # HEAD probe (ffmpeg/coreSources.ts) hit exactly that.
+    <IfModule mod_setenvif.c>
+        SetEnvIfNoCase Request_Method "^HEAD$" no-gzip no-brotli
+    </IfModule>
     <IfModule mod_deflate.c>
         AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/x-javascript application/json application/wasm image/svg+xml font/ttf font/otf application/vnd.ms-fontobject
     </IfModule>

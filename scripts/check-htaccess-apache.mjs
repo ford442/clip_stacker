@@ -115,22 +115,23 @@ Header set Cross-Origin-Resource-Policy "cross-origin"
   return conf;
 }
 
-function request(port, urlPath, acceptEncoding = 'identity') {
+function request(port, urlPath, acceptEncoding = 'identity', method = 'GET') {
   return new Promise((resolve, reject) => {
     http
-      .get({ host: '127.0.0.1', port, path: `/clip-stacker${urlPath}`, headers: { 'Accept-Encoding': acceptEncoding } }, (res) => {
+      .request({ method, host: '127.0.0.1', port, path: `/clip-stacker${urlPath}`, headers: { 'Accept-Encoding': acceptEncoding } }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
           const raw = Buffer.concat(chunks);
           const encoding = res.headers['content-encoding'] ?? 'identity';
-          const body = encoding === 'br' ? zlib.brotliDecompressSync(raw) : encoding === 'gzip' ? zlib.gunzipSync(raw) : raw;
+          const body = method === 'HEAD' ? raw : encoding === 'br' ? zlib.brotliDecompressSync(raw) : encoding === 'gzip' ? zlib.gunzipSync(raw) : raw;
           // rawHeaders keeps duplicates, which a header map would hide.
           const all = (name) => res.rawHeaders.flatMap((h, i) => (i % 2 === 0 && h.toLowerCase() === name ? [res.rawHeaders[i + 1]] : []));
           resolve({ status: res.statusCode, encoding, wire: raw.length, body, all, header: (n) => all(n.toLowerCase())[0] });
         });
       })
-      .on('error', reject);
+      .on('error', reject)
+      .end();
   });
 }
 
@@ -214,6 +215,13 @@ export async function run(apache) {
         check(r.body.equals(plain.body), `${p} with "${ae}": decoded bytes differ`);
         if (p !== '/index.html') check(r.wire < plain.wire / 2, `${p} with "${ae}": ${r.wire} of ${plain.wire} bytes`);
       }
+    }
+    // A HEAD is never compressed: over HTTP/2 the host's DEFLATE sends a gzip
+    // header as DATA on the bodiless reply and Chrome fails the request
+    // (ERR_CONTENT_DECODING_FAILED on the FFmpeg core probe).
+    for (const p of ['/assets/main-AbCd1234.js', '/wasm/media_engine.wasm']) {
+      const head = await request(port, p, 'gzip, deflate, br, zstd', 'HEAD');
+      check(head.status === 200 && head.encoding === 'identity', `HEAD ${p}: ${head.status} ${head.encoding} (must not be encoded)`);
     }
     const media = await get('/demo/demo-clip-a.mp4', 'br, gzip');
     check(media.status === 200 && media.encoding === 'identity', `video: ${media.status} ${media.encoding} (not worth compressing)`);
