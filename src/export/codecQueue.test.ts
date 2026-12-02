@@ -66,6 +66,33 @@ describe('waitForQueueBelow', () => {
     await assertion;
   });
 
+  // A hidden tab clamps timers to ~1 Hz (and Chrome may freeze them under
+  // intensive throttling) but still delivers codec events, so a render's
+  // backpressure must run on `dequeue`, with the timer only a watchdog.
+  describe('in a backgrounded tab (timers throttled to 1 Hz)', () => {
+    it('keeps draining on dequeue events without any timer firing', async () => {
+      const codec = fakeEncoder(8);
+      let drained = 0;
+      for (let i = 0; i < 5; i++) {
+        const wait = waitForQueueBelow(codec as unknown as QueuedCodec, 8).then(() => drained++);
+        codec.encodeQueueSize = 7;
+        codec.dispatchEvent(new Event('dequeue'));
+        await wait;
+        codec.encodeQueueSize = 8;
+      }
+      expect(drained).toBe(5);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still gives up on a stalled codec, at most one throttled tick after the deadline', async () => {
+      const codec = fakeEncoder(10);
+      const wait = waitForQueueBelow(codec as unknown as QueuedCodec, 4, { timeoutMs: 5_000 });
+      const assertion = expect(wait).rejects.toThrow(/did not drain within 5000 ms/);
+      for (let elapsed = 0; elapsed < 6_000; elapsed += 1_000) vi.advanceTimersByTime(1_000);
+      await assertion;
+    });
+  });
+
   it('works for decoders (decodeQueueSize)', async () => {
     const codec = Object.assign(new EventTarget(), { decodeQueueSize: 20, state: 'configured' });
     const wait = waitForQueueBelow(codec as unknown as QueuedCodec, 17);

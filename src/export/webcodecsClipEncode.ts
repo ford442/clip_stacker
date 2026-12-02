@@ -78,8 +78,11 @@ export async function encodeVideoFrames(
       clipGlobalStartSec,
       overlayPass,
     );
-  } catch {
-    // Fall through to the HTMLVideoElement capture path below.
+  } catch (error) {
+    // Fall through to the HTMLVideoElement capture path below — loudly: a
+    // clip that silently loses the decoder path is slower and, for media the
+    // element cannot play, black.
+    console.warn(`[export] "${clip.title}": decoder path failed, capturing from <video>:`, error);
   }
 
   const video = document.createElement('video');
