@@ -92,6 +92,15 @@ describe('public/.htaccess: what the host lets us use', () => {
     expect(noGzip?.scope).toContain('IfModule mod_brotli.c');
   });
 
+  it('never compresses a HEAD response (HTTP/2 DATA on a bodiless reply)', () => {
+    const head = directives.find(
+      (d) => d.name === 'SetEnvIfNoCase' && d.args.startsWith('Request_Method'),
+    );
+    expect(head?.args).toBe('Request_Method "^HEAD$" no-gzip no-brotli');
+    expect(head?.scope).toContain('IfModule mod_setenvif.c');
+    expect(head?.scope).not.toContain('IfModule mod_brotli.c');
+  });
+
   it('maps the bare directory to index.html', () => {
     const rule = directives.find((d) => d.name === 'RewriteRule');
     expect(rule?.args).toBe('^$ index.html [L]');
