@@ -94,11 +94,18 @@ cycle 11 to 20; URLs and workers never move; the output is identical every time;
 no console or page errors.
 
 Playback soak (same two-clip project, looping real-time playback through the
-preview, GC and counters sampled every 30 s, `performance.memory` with precise
-info): through minute 7.5 the heap stayed at 9.1–9.5 MB (9.1 MB at start), blob
-URLs at 2, workers at 2, `droppedFrames` 0, `elementSourcedLayers` 0, and no long
-task over 50 ms after the first (the initial load). The final 10-minute figures
-follow in this section once the run completes.
+preview for 10 minutes, GC and counters sampled every 30 s):
+
+| | start | 5 min | 9.5 min |
+| --- | ---: | ---: | ---: |
+| JS heap after GC | 9.1 MB | 9.1 MB | 9.2 MB |
+| Live blob URLs / Workers | 2 / 2 | 2 / 2 | 2 / 2 |
+| `droppedFrames` / `elementSourcedLayers` | 0 / 0 | 0 / 0 | 0 / 0 |
+| Long tasks over 50 ms (cumulative) | 1 | 1 | 1 |
+
+The one long task is the initial page load and project build, before playback
+started. Heap range over the run: 9.1–9.5 MB; no console or page errors.
+(`playedFrames` is per play run, so it resets at each loop restart.)
 
 ## 4. Frame rate and the RAM preview
 
