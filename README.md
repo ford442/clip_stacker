@@ -150,7 +150,9 @@ npm test -- --run          # Vitest suite (npm run test:coverage -- --run adds c
 npm run build && npm run e2e   # Playwright render regression harness (WebGPU on SwiftShader)
 ```
 
-CI (`.github/workflows/test.yml`) runs `npm ci` and all of the above on every push/PR; the Playwright harness runs as its own `e2e` job. `npm run e2e:update-goldens` rewrites the committed goldens in `e2e/goldens/` after an intended visual change.
+`npm run build` also fails when the entry chunk exceeds its 600 kB budget or the `.htaccess` cache pattern stops matching Vite's output. `node scripts/dist-stats.mjs` prints raw / gzip / brotli sizes per category, and `node scripts/check-htaccess-apache.mjs` runs `public/.htaccess` through a real Apache (see [docs/delivery.md](docs/delivery.md)).
+
+CI (`.github/workflows/test.yml`) runs `npm ci` and all of the above on every push/PR (plus a *Delivery rules* job for the `.htaccess` and the deploy script); the Playwright harness runs as its own `e2e` job. `npm run e2e:update-goldens` rewrites the committed goldens in `e2e/goldens/` after an intended visual change.
 
 ## Deploy
 
@@ -159,6 +161,8 @@ npm run deploy
 ```
 
 Runs `npm run build` then uploads `dist/` to `test.1ink.us/clip-stacker` via SFTP using `deploy.py`.
+
+`deploy.py` uploads every file except content-hashed assets and the pinned binaries whose size already matches (a rebuilt `utf16-boot.js` or wasm module can keep its byte size). It never deletes remote files; see [docs/delivery.md](docs/delivery.md) for the stale-directory-index case and the post-deploy checks.
 
 For Apache deployments, `public/.htaccess` is copied into `dist/` during the build so the deployed `/clip-stacker/` directory serves the required COOP/COEP headers for FFmpeg WASM, plus a `Content-Security-Policy` header matching `src/utils/csp.ts` (a test fails if they drift). nginx deployments still need the equivalent headers configured in the server's location block.
 
@@ -306,7 +310,7 @@ The token is stored in **sessionStorage** (tab-scoped) — not `localStorage` �
 
 ### Errors & Diagnostics (Never Silent)
 
-Render and "Extract Audio" **never fail silently**. All FFmpeg `exec`/`writeFile`/`readFile` calls are wrapped; the log handler records every line (not just progress); errors are augmented with the last 25 FFmpeg logs and surfaced in the status bar + console. A **📋 Copy Debug** toolbar button exports a full markdown debug report (environment, render plan, clips, last FFmpeg command, filter_complex, and logs). On render failure, a **Render Failure** panel shows the error, expandable command/logs, and quick retry.
+Render and "Extract Audio" **never fail silently**. All FFmpeg `exec`/`writeFile`/`readFile` calls are wrapped; the log handler records every line (not just progress); errors are augmented with the last 25 FFmpeg logs and surfaced in the status bar + console. A **📋 Copy Debug** toolbar button exports a full markdown debug report (environment incl. online state, tab visibility and JS heap, render plan, render cache, browser storage usage / quota, clips, last FFmpeg command, filter_complex, logs, WebGPU errors, worker crashes and decoder fallbacks). On render failure, a **Render Failure** panel shows the error, expandable command/logs, and quick retry.
 
 ### Debug render script
 
@@ -433,6 +437,7 @@ Previous save/load errors:
 | "FFmpeg load failed" / FFmpeg won't initialize | Browser network issue downloading core.wasm, or SharedArrayBuffer not available | Check `crossOriginIsolated` in the browser console. Use **⚠️ Retry FFmpeg load** button. Ensure COOP/COEP headers are set (see Deploy section). |
 | Output is corrupted or has A/V sync issues | Lossless concat on clips with mismatched parameters | Enable **Force re-encode** in the encoder controls to bypass lossless concat and re-encode everything through libx264. |
 | Render fails with "does not contain" or "matches no streams" | Audio-only clip processed through wrong path | Check that WAV/MP3 clips have the correct `kind: 'audio'` detected (visible in Inspector). |
+| Render refused: "… is over the 2.0 GB a browser can read to mix its audio" | A source file over 2 GiB: browsers read a file whole only up to that, and audio decode and FFmpeg need the whole file. The picture streams at any size. | Mute that clip's lane (or set its volume to 0) to render the picture only, or trim / transcode it to a smaller file. See [docs/hardening.md](docs/hardening.md). |
 | FFmpeg repeatedly errors after a previous failure | Stale state in the FFmpeg WASM instance | Click **🔄 Reset FFmpeg** to tear down and rebuild the engine on the next render. |
 | "Output file does not contain any stream" | Clips have incompatible parameters (different resolution/fps) | Enable **Force re-encode** to normalize all clips to the same output format. |
 
