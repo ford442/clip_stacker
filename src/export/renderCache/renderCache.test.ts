@@ -169,6 +169,35 @@ describe.each<[string, () => CacheBackend]>([
     expect(cache.usage().entries).toBe(0);
   });
 
+  it('a full disk is a miss, not an error: it makes room and retries once, then gives up', async () => {
+    const quota = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    const inner = createMemoryCacheBackend();
+    let failWrites = 0;
+    const backend: CacheBackend = {
+      ...inner,
+      write: async (path, bytes) => {
+        if (failWrites > 0) {
+          failWrites -= 1;
+          throw quota();
+        }
+        return inner.write(path, bytes);
+      },
+    };
+    const cache = new RenderCache(backend);
+    await cache.write('s', 'old', record());
+
+    // One refusal: the retry (after evicting) lands.
+    failWrites = 1;
+    expect(await cache.write('s', 'one', record())).toBe(true);
+    expect(cache.peek('s', 'one')).not.toBeNull();
+
+    // Refused twice: false, nothing indexed for the failed segment, no throw.
+    failWrites = 2;
+    expect(await cache.write('s', 'two', record())).toBe(false);
+    expect(cache.peek('s', 'two')).toBeNull();
+    expect(await cache.read('s', 'two')).toBeNull();
+  });
+
   it('shrinking the budget evicts, and clear empties', async () => {
     const cache = new RenderCache(makeBackend());
     await cache.write('s', 'a', record());
