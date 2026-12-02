@@ -10,6 +10,7 @@ import {
 import { clearGpuErrorLog, __resetGpuContextForTests } from '../webgpu/gpuDevice';
 import { WorkerCrashedError, __clearWorkerCrashLogForTests, createWorkerClient } from '../workers/workerRpc';
 import { InProcessWorker } from '../workers/inProcessWorker.test.helpers';
+import { __clearDecoderFallbackLogForTests, recordDecoderFallback } from '../media/decoderFallbackLog';
 
 function makeClip(overrides: Partial<Clip> = {}): Clip {
   return {
@@ -120,5 +121,62 @@ describe('generateDebugReport', () => {
     expect(report).toContain('## Worker crashes (last 1)');
     expect(report).toMatch(/audio render \(crashed\): audio render worker failed: out of memory/);
     __clearWorkerCrashLogForTests();
+  });
+
+  describe('failure context (offline, hidden tab, storage, decoder fallbacks)', () => {
+    const base = {
+      status: 'Render failed',
+      renderPlan: null,
+      encoderPath: 'webcodecs',
+      clips: [],
+      clipGroups: [],
+      transitions: [],
+      textOverlays: [],
+      exportSettings: DEFAULT_EXPORT_SETTINGS,
+    };
+
+    it('reports connectivity and tab visibility', () => {
+      vi.stubGlobal('navigator', { userAgent: 'TestAgent/1.0', onLine: false });
+      const report = generateDebugReport(base);
+      expect(report).toContain('- Online: false');
+      expect(report).toMatch(/- Page visibility: (visible|hidden|prerender)/);
+      vi.unstubAllGlobals();
+    });
+
+    it('says unknown rather than undefined when the browser has no onLine', () => {
+      vi.stubGlobal('navigator', { userAgent: 'TestAgent/1.0' });
+      const report = generateDebugReport(base);
+      expect(report).toContain('- Online: unknown');
+      expect(report).not.toContain('Online: undefined');
+      vi.unstubAllGlobals();
+    });
+
+    it('lists the storage quota the caller read, or says it is unavailable', () => {
+      const withStorage = generateDebugReport({
+        ...base,
+        storage: { usage: 500 * 1024 ** 2, quota: 1024 ** 3, persisted: false },
+      });
+      expect(withStorage).toContain('## Storage');
+      expect(withStorage).toMatch(/Origin usage: .* of .* \(48\.8%\)/);
+      expect(withStorage).toContain('Persistent (exempt from eviction): no');
+
+      const without = generateDebugReport({ ...base, storage: null });
+      expect(without).toContain('## Storage');
+      expect(without).toContain('Not available in this browser');
+    });
+
+    it('lists decoder fallbacks with the reason', () => {
+      __clearDecoderFallbackLogForTests();
+      expect(generateDebugReport(base)).toMatch(/## Decoder fallbacks to <video> \(last 0\)\n\(none\)/);
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      recordDecoderFallback('clip-9::base::blob:x', new Error('no decoder accepts avc1.64002A'));
+      warn.mockRestore();
+
+      const report = generateDebugReport(base);
+      expect(report).toContain('## Decoder fallbacks to <video> (last 1)');
+      expect(report).toContain('clip-9::base::blob:x: no decoder accepts avc1.64002A');
+      __clearDecoderFallbackLogForTests();
+    });
   });
 });

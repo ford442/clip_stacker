@@ -30,6 +30,9 @@ import { getAudioPlaybackManager } from '../playback/playbackManager';
 import { WorkerCrashedError, getWorkerCrashLog } from '../workers/workerRpc';
 import { renderCacheStore } from '../store/renderCacheStore';
 import { BUILD_ID, COMMIT_SHA } from '../utils/buildId';
+import { formatBytes, getCurrentMemoryUsage, getMemoryLimit } from '../utils/memory';
+import { storageEstimateLines, type StorageEstimateInfo } from '../utils/storageEstimate';
+import { getDecoderFallbackLog } from '../media/decoderFallbackLog';
 
 export interface DebugReportContext {
   status: string;
@@ -42,6 +45,8 @@ export interface DebugReportContext {
   exportSettings: ExportSettings;
   colorManagement?: ColorManagementSettings;
   error?: unknown;
+  /** `readStorageEstimate()`, awaited by the caller (the report itself is synchronous). */
+  storage?: StorageEstimateInfo | null;
 }
 
 function formatClipSummary(clip: Clip, index: number): string {
@@ -83,6 +88,15 @@ function getEnvironmentInfo(): string[] {
   );
   if (nav.userAgentData?.platform) {
     lines.push(`- Platform: ${nav.userAgentData.platform}`);
+  }
+  // A render in a hidden tab (timers throttled) or after the network dropped
+  // (FFmpeg core / RIFE / Drive fetches) fails differently from a foreground one.
+  lines.push(`- Online: ${typeof navigator.onLine === 'boolean' ? navigator.onLine : 'unknown'}`);
+  lines.push(`- Page visibility: ${typeof document === 'undefined' ? 'unknown' : document.visibilityState}`);
+  const heapUsed = getCurrentMemoryUsage();
+  const heapLimit = getMemoryLimit();
+  if (heapUsed !== null) {
+    lines.push(`- JS heap: ${formatBytes(heapUsed)}${heapLimit !== null ? ` of ${formatBytes(heapLimit)}` : ''}`);
   }
   return lines;
 }
@@ -147,6 +161,9 @@ export function generateDebugReport(ctx: DebugReportContext): string {
         : '- Not opened yet this session',
     );
     lines.push('- Clear it with **🗑 Clear render cache** next to Copy Debug (or Export → Render cache).');
+    lines.push('');
+    lines.push('## Storage');
+    lines.push(...storageEstimateLines(ctx.storage));
     lines.push('');
   }
 
@@ -350,6 +367,19 @@ export function generateDebugReport(ctx: DebugReportContext): string {
     lines.push('```');
     for (const c of workerCrashes) {
       lines.push(`[${new Date(c.timestamp).toISOString()}] ${c.worker} (${c.reason}): ${c.message}`);
+    }
+    lines.push('```');
+  }
+
+  const decoderFallbacks = getDecoderFallbackLog();
+  lines.push('');
+  lines.push(`## Decoder fallbacks to <video> (last ${decoderFallbacks.length})`);
+  if (decoderFallbacks.length === 0) {
+    lines.push('(none)');
+  } else {
+    lines.push('```');
+    for (const f of decoderFallbacks) {
+      lines.push(`[${new Date(f.timestamp).toISOString()}] ${f.where}: ${f.message}`);
     }
     lines.push('```');
   }
