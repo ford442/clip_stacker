@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_WHOLE_FILE_BYTES, FileTooLargeError } from '../media/wholeFileLimit';
 
@@ -30,5 +32,24 @@ describe('readInputFile', () => {
     await expect(readInputFile(file, 'the FFmpeg audio mux')).rejects.toBeInstanceOf(FileTooLargeError);
     await expect(readInputFile(file, 'the FFmpeg audio mux')).rejects.toThrow(/"big\.mp4".*FFmpeg audio mux/);
     expect(mocked.fetchFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('source files reach FFmpeg only through readInputFile', () => {
+  function sourceFiles(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return sourceFiles(path);
+      return /\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name) ? [path] : [];
+    });
+  }
+
+  it('imports fetchFile (a whole-file read with no size check) only in inputFile.ts and for core fonts', () => {
+    const importers = sourceFiles(join(process.cwd(), 'src'))
+      .filter((path) => /import\s*\{[^}]*\bfetchFile\b[^}]*\}\s*from\s*['"]@ffmpeg\/util['"]/.test(readFileSync(path, 'utf8')))
+      .map((path) => path.slice(join(process.cwd(), 'src').length + 1).replaceAll('\\', '/'))
+      .sort();
+    // coreRuntime.ts fetches the bundled font URLs, never a user's file.
+    expect(importers).toEqual(['ffmpeg/coreRuntime.ts', 'ffmpeg/inputFile.ts']);
   });
 });
