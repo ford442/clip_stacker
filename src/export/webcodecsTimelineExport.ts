@@ -17,6 +17,7 @@ import type { StatusCallback, ProgressCallback } from '../ffmpeg/ffmpegService';
 import { computeTotalDuration } from '../timeline/transitions';
 import { canCaptureWebGpuCanvasWithText } from './renderEligibility';
 import { DEFAULT_FINISHING, type FinishingSettings } from '../finishing/finishing';
+import { finishingAutomationValues, finishingHasAutomation } from '../finishing/finishingAutomation';
 import { DEFAULT_COLOR_MANAGEMENT, type ColorManagementSettings } from '../finishing/colorManagement';
 import {
   buildPreviewCompositionPlan,
@@ -460,6 +461,9 @@ async function encodeSegmented(
       clipsById: new Map(withNestedInstances(input.clips).map((clip) => [clip.id, clip])),
       mediaKey: (clip) => fingerprints.get(clip.file) ?? null,
       settingsHash,
+      ...(finishingHasAutomation(finishing)
+        ? { automation: (time: number) => finishingAutomationValues(finishing, time) }
+        : {}),
     },
     frameSeeded: finishingIsFrameSeeded(finishing),
     settingsKey,

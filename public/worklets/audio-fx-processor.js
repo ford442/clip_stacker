@@ -9,7 +9,10 @@
 // Inputs: one per lane bus in packed order, then the direct (unrouted) input.
 // Output: the master bus, delayed by the graph's look-ahead (limiters).
 //
-// Messages in:  { type: 'layout', layout }   retune in place, or rebuild
+// Messages in:  { type: 'layout', layout }   retune in place, or rebuild (and its automation)
+//               { type: 'transport', timelineFrame, contextFrame }
+//                                            the automation clock: timeline frame N enters
+//                                            the graph at context frame contextFrame + N - timelineFrame
 //               { type: 'reset' }            clear filters and delay lines (seek)
 //               { type: 'resetMeter' }       restart integrated / range / peaks
 // Messages out: { type: 'ready', latency } / { type: 'error', message }
@@ -30,6 +33,9 @@ const METER_INTERVAL_FRAMES = 4800;
 const METER_LANE_BASE = 7;
 const CS_OK = 0;
 const CS_ESTATE = -3;
+/** `MIX_AUTO_STRIDE` / `MIX_KEY_STRIDE` in audio_mix.h. */
+const AUTO_STRIDE = 6;
+const KEY_STRIDE = 7;
 
 class BusFxProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -46,6 +52,12 @@ class BusFxProcessor extends AudioWorkletProcessor {
     this.meterPtr = 0;
     this.layoutPtr = 0;
     this.layoutBytes = 0;
+    this.autoPtr = 0;
+    this.autoBytes = 0;
+    this.automated = false;
+    this.transport = null;
+    /** Timeline frame the graph believes is next (null = unknown: set it). */
+    this.position = null;
     this.heapBuffer = null;
     this.f32 = null;
     this.port.onmessage = (event) => this.onMessage(event.data);
@@ -146,7 +158,10 @@ class BusFxProcessor extends AudioWorkletProcessor {
     ];
     if (this.graph) {
       const status = ex.bus_graph_update(this.graph, ...args);
-      if (status === CS_OK) return;
+      if (status === CS_OK) {
+        this.applyAutomation(layout);
+        return;
+      }
       // ESTATE = the structure changed: build a new graph below. Anything
       // else (EINVAL, ERANGE, …) means the preview can no longer match.
       if (status !== CS_ESTATE) {
@@ -161,13 +176,61 @@ class BusFxProcessor extends AudioWorkletProcessor {
     }
     if (this.graph) ex.bus_graph_destroy(this.graph);
     this.graph = next;
+    // A new graph starts at frame 0 with no curves: give it both again.
+    this.position = null;
+    this.applyAutomation(layout);
     this.port.postMessage({ type: 'ready', latency: ex.bus_graph_latency(next) });
+  }
+
+  /** Hand the layout's curves to the graph (an empty set clears them). */
+  applyAutomation(layout) {
+    const ex = this.exports;
+    const rows = layout.automationRows || new Float64Array(0);
+    const keys = layout.automationKeys || new Float64Array(0);
+    if (rows.length === 0 && !this.automated) return;
+    if (typeof ex.bus_graph_set_automation !== 'function') {
+      this.fail('this media_engine_fx build has no bus automation');
+      return;
+    }
+    const bytes = (rows.length + Math.max(1, keys.length)) * 8 + 8;
+    if (bytes > this.autoBytes) {
+      if (this.autoPtr) ex.free(this.autoPtr);
+      this.autoPtr = ex.malloc(bytes);
+      this.autoBytes = this.autoPtr ? bytes : 0;
+      if (!this.autoPtr) {
+        this.fail('out of memory');
+        return;
+      }
+    }
+    const rowsPtr = (this.autoPtr + 7) & ~7;
+    const keysPtr = rowsPtr + rows.length * 8;
+    new Float64Array(ex.memory.buffer, rowsPtr, rows.length).set(rows);
+    new Float64Array(ex.memory.buffer, keysPtr, keys.length).set(keys);
+    const status = ex.bus_graph_set_automation(this.graph, rowsPtr, rows.length / AUTO_STRIDE, keysPtr, keys.length / KEY_STRIDE);
+    if (status !== CS_OK) {
+      this.fail(`bus graph rejected the automation (status ${status})`);
+      return;
+    }
+    this.automated = rows.length > 0;
+  }
+
+  /** Move the graph's automation clock to where the transport says this quantum is. */
+  syncPosition(frames) {
+    if (!this.automated || !this.transport) return;
+    const expected = this.transport.timelineFrame + (currentFrame - this.transport.contextFrame);
+    if (this.position === null || Math.abs(expected - this.position) >= 1) {
+      this.exports.bus_graph_set_position(this.graph, expected);
+    }
+    this.position = expected + frames;
   }
 
   onMessage(message) {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'layout') {
       this.applyLayout(message.layout);
+    } else if (message.type === 'transport') {
+      this.transport = { timelineFrame: message.timelineFrame, contextFrame: message.contextFrame };
+      this.position = null;
     } else if (message.type === 'reset' && this.graph && !this.failed) {
       this.guarded('reset', () => this.exports.bus_graph_reset(this.graph));
     } else if (message.type === 'resetMeter' && this.graph && !this.failed) {
@@ -207,6 +270,7 @@ class BusFxProcessor extends AudioWorkletProcessor {
         heap[base + 2 * i + 1] = right[i];
       }
     }
+    this.syncPosition(frames);
     const status = this.exports.bus_graph_process(this.graph, this.lanePtr, this.outPtr, frames);
     if (status !== CS_OK) {
       this.fail(`bus graph process failed (status ${status})`);

@@ -116,6 +116,12 @@ export interface FrameKeyContext {
   settingsHash: string;
   /** The grain seed this frame is drawn with, or null when grain is off. */
   grainSeed: number | null;
+  /**
+   * Keyframed finishing values at an output time (`finishingAutomationValues`),
+   * or omitted when nothing is keyframed: the frame key drops absolute time,
+   * so an automated field must key by its value.
+   */
+  automation?: ((time: number) => readonly number[]) | undefined;
 }
 
 export interface FrameKey {
@@ -303,6 +309,8 @@ export function frameKey(plan: PreviewCompositionPlan, ctx: FrameKeyContext): Fr
     settings: ctx.settingsHash,
     canvas: [plan.canvasWidth, plan.canvasHeight, plan.scale, plan.capped],
     grain: ctx.grainSeed,
+    // Only when keyframed, so every other frame keys exactly as before.
+    ...(ctx.automation ? { automation: ctx.automation(plan.globalTime) } : {}),
     layers,
   });
   return { key: xxhash64String(content), structure };

@@ -26,10 +26,14 @@ describe('lazy panels', () => {
 
   it('finds the panels the app splits out', () => {
     expect(lazyDeclarations.map((d) => d.name).sort()).toEqual([
+      'BusAutomationLane',
       'CaptionsPanel',
       'ExportStemsDialog',
+      'GraphEditor',
       'InspectorExportTab',
       'IntercutModal',
+      'LaneFxDialog',
+      'MasterBusDialog',
       'RelinkMediaDialog',
       'RenderFailurePanel',
     ]);

@@ -7,7 +7,9 @@ import { getMediaInfo } from '../media/media';
 import { buildMasterBeatMarkerLayouts } from '../timeline/beatMarkers';
 import { useEditorMasterBus } from '../store';
 import { activeBusEffectCount } from '../audio/audioBus';
-import { MasterBusDialog } from './audio/BusFxDialog';
+import { LazyBoundary, lazyNamed } from './LazyBoundary';
+
+const MasterBusDialog = lazyNamed(() => import('./audio/BusFxDialog'), 'MasterBusDialog');
 import { LoudnessMeterReadout, LoudnessMeterToggle, useLoudnessMeterOpen } from './audio/LoudnessMeter';
 import { AudioFxStatusNote } from './audio/AudioFxStatusNote';
 
@@ -187,7 +189,11 @@ export function MasterAudioTrack({
         {totalDuration > 0 && !masterAudio && (
           <span className="master-audio-hint muted">Visual sync anchor — not mixed in browser playback</span>
         )}
-        {masterFxOpen && <MasterBusDialog onClose={() => setMasterFxOpen(false)} />}
+        {masterFxOpen && (
+          <LazyBoundary label="Master bus" fallback={null}>
+            <MasterBusDialog onClose={() => setMasterFxOpen(false)} />
+          </LazyBoundary>
+        )}
       </div>
       {/* Sticky to the left edge so it stays in view however far the timeline scrolls. */}
       <div className="master-bus-strip">

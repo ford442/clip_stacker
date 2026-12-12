@@ -1,4 +1,4 @@
-import type { Dispatch, DragEvent, SetStateAction } from 'react';
+import { Fragment, type Dispatch, type DragEvent, type SetStateAction } from 'react';
 import type { TextOverlay, Track } from '../types';
 import { uiActions } from '../store';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../timeline/trackModel';
 import { TrackLaneHeader } from './TrackLaneHeader';
 import { VirtualClipBlock } from './VirtualClipBlock';
+import { AutomationLaneSlot } from './automation/AutomationSlots';
 
 interface TimelineLaneRowsProps {
   tracks: Track[];
@@ -56,8 +57,8 @@ export function TimelineLaneRows({
         const rowLayouts = trackLayouts.get(track.id) ?? [];
         const rowHeight = track.height ?? DEFAULT_TRACK_HEIGHT;
         return (
+          <Fragment key={track.id}>
           <div
-            key={track.id}
             className={`timeline-track-row${dropTargetTrackId === track.id ? ' timeline-track-row--drop-target' : ''}${track.locked ? ' timeline-track-row--locked' : ''}`}
             data-track-id={track.id}
           >
@@ -126,6 +127,10 @@ export function TimelineLaneRows({
             </div>
             )}
           </div>
+          {track.kind !== 'text' && (
+            <AutomationLaneSlot trackId={track.id} contentWidth={contentWidth} pixelsPerSecond={pixelsPerSecond} />
+          )}
+          </Fragment>
         );
       })}
     </>

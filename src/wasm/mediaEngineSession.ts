@@ -4,14 +4,16 @@
  * bindings: every allocation goes through `withHeap`.
  */
 
-import { withHeap } from './emscriptenLoader';
+import { CS_STATUS, withHeap, type HeapScope } from './emscriptenLoader';
 import type { BusGraphPlan } from '../audio/fxGraph';
 import {
+  MIX_AUTO_STRIDE,
   MIX_BUS,
   MIX_BUS_FLAG_METER,
   MIX_BUS_FLAG_TAP_DIRECT,
   MIX_BUS_STRIDE,
   MIX_FX_STRIDE,
+  MIX_KEY_STRIDE,
   MIX_METER,
 } from './mediaEngineLayout';
 
@@ -58,6 +60,14 @@ export interface MediaEngineWasmModule {
     flags: number,
   ): number;
   _mix_fx_session_meters?(session: number, outPtr: number, capacity: number): number;
+  /** `MIX_AUTO_STRIDE` rows + packed keys; replaces the session graph's automation. */
+  _mix_bus_session_set_automation?(
+    session: number,
+    rowsPtr: number,
+    rowCount: number,
+    keysPtr: number,
+    keyCount: number,
+  ): number;
   _mix_bus_session_tap_count?(session: number): number;
   /** `_mix_fx_session_range` plus `tapsPtr`: `tapCount * outFrames * channels` floats, tap-major. */
   _mix_bus_session_range?(
@@ -197,7 +207,7 @@ export function createBusSession(
         const first = i * MIX_BUS_STRIDE + MIX_BUS.fxFirst;
         view[first] = (bus.buses[first] ?? 0) + busFirst;
       }
-      return mod._mix_bus_session_create!(
+      const handle = mod._mix_bus_session_create!(
         sampleRate,
         channels,
         stateCount,
@@ -212,6 +222,35 @@ export function createBusSession(
         bus.finalCount,
         (meter ? MIX_BUS_FLAG_METER : 0) | (bus.tapDirect ? MIX_BUS_FLAG_TAP_DIRECT : 0),
       );
+      if (handle) setSessionAutomation(mod, heap, handle, bus, busFirst);
+      return handle;
     }) ?? 0
   );
+}
+
+/**
+ * Upload the plan's bus automation (rows shift past the clip insert rows,
+ * like the lanes' ranges). The session mixes from timeline frame 0, which is
+ * the automation clock's frame 0.
+ */
+function setSessionAutomation(
+  mod: MediaEngineWasmModule,
+  heap: HeapScope,
+  handle: number,
+  bus: BusGraphPlan,
+  busFirst: number,
+): void {
+  const { rows, keys } = bus.automation;
+  const count = rows.length / MIX_AUTO_STRIDE;
+  if (count === 0 || typeof mod._mix_bus_session_set_automation !== 'function') return;
+  const shifted = rows.slice();
+  for (let i = 0; i < count; i++) shifted[i * MIX_AUTO_STRIDE] = (rows[i * MIX_AUTO_STRIDE] ?? 0) + busFirst;
+  const status = mod._mix_bus_session_set_automation(
+    handle,
+    heap.f64(shifted),
+    count,
+    heap.f64(keys.length > 0 ? keys : [0]),
+    keys.length / MIX_KEY_STRIDE,
+  );
+  if (status !== CS_STATUS.OK) console.warn(`[media-engine] bus automation refused (status ${status}); mixing without it`);
 }

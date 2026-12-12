@@ -40,6 +40,21 @@ export interface BusLayoutMessage {
   finalFirst: number;
   finalCount: number;
   flags: number;
+  /** `MIX_AUTO_STRIDE` rows (`bus_graph_set_automation`); empty when nothing is automated. */
+  automationRows: Float64Array;
+  /** Packed keys the rows point into (`MIX_KEY_STRIDE` each). */
+  automationKeys: Float64Array;
+}
+
+/**
+ * Where the timeline is: timeline frame `timelineFrame` enters the graph at
+ * AudioContext frame `contextFrame`. The worklet derives the automation
+ * clock from it (`currentFrame`), so curves follow the playhead across play,
+ * seek and pause without a message per quantum.
+ */
+export interface BusTransport {
+  timelineFrame: number;
+  contextFrame: number;
 }
 
 /** The preview never taps (stems are export-only): its graph gets no tap flags, so it runs no tap delay lines. */
@@ -54,6 +69,8 @@ export function busLayoutMessage(plan: BusGraphPlan, meter: boolean): BusLayoutM
     finalFirst: plan.finalFirst,
     finalCount: plan.finalCount,
     flags: meter ? MIX_BUS_FLAG_METER : 0,
+    automationRows: Float64Array.from(plan.automation.rows),
+    automationKeys: Float64Array.from(plan.automation.keys),
   };
 }
 
@@ -135,6 +152,11 @@ export class BusFxNode {
   /** Retune (or, when the structure changed, rebuild) the graph; same lane count only. */
   setLayout(plan: BusGraphPlan, meter: boolean): void {
     this.node.port.postMessage({ type: 'layout', layout: busLayoutMessage(plan, meter) });
+  }
+
+  /** Anchor the graph's automation clock to the timeline (play, seek, reschedule). */
+  setTransport(transport: BusTransport): void {
+    this.node.port.postMessage({ type: 'transport', ...transport });
   }
 
   /** Clear filter, envelope and delay-line state (a seek); the meter keeps measuring. */

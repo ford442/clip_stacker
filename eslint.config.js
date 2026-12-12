@@ -107,7 +107,7 @@ export default defineConfig(
         {
           type: 'core',
           partialMatch: false,
-          pattern: 'src/{utils,export,timeline,finishing,captions,project,media,composition,remote,audio,webgpu,wasm,ffmpeg,gpu-chores,workers,interchange}/**',
+          pattern: 'src/{utils,automation,export,timeline,finishing,captions,project,media,composition,remote,audio,webgpu,wasm,ffmpeg,gpu-chores,workers,interchange}/**',
         },
         { type: 'store', partialMatch: false, pattern: 'src/store/**' },
         { type: 'actions', partialMatch: false, pattern: 'src/{actions,playback}/**' },

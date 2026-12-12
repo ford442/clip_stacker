@@ -474,20 +474,20 @@
       ]
     },
     "setKeyframes": {
-      "description": "Replace one keyframe lane of a clip (layout, picture transform, or volume / pan / speed automation). An empty list clears it.",
+      "description": "Replace one keyframe lane (an empty list clears it): a clip lane by `prop`, or any automatable parameter by its registry `param` id (`clip.opacity`, `text.x`, `bus.eq.0.gainDb`, `master.limiter.ceilingDb`, `finishing.bloom.amount`, `transition.custom0`; see automation/params.ts) with the target that holds it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "op": {
           "const": "setKeyframes"
         },
-        "clipId": {
-          "description": "Clip id.",
+        "param": {
+          "description": "Registry parameter id (instead of `prop`).",
           "type": "string",
           "minLength": 1
         },
         "prop": {
-          "description": "Which lane.",
+          "description": "Clip lane (the same as `param: \"clip.<prop>\"`).",
           "type": "string",
           "enum": [
             "x",
@@ -509,20 +509,75 @@
             "playbackRate"
           ]
         },
+        "clipId": {
+          "description": "Clip id (`clip.*`).",
+          "type": "string",
+          "minLength": 1
+        },
+        "overlayId": {
+          "description": "Title id (`text.*`).",
+          "type": "string",
+          "minLength": 1
+        },
+        "trackId": {
+          "description": "Lane id (`bus.*`).",
+          "type": "string",
+          "minLength": 1
+        },
+        "effectId": {
+          "description": "Bus effect id (`bus.*` / `master.*`, except the duck).",
+          "type": "string",
+          "minLength": 1
+        },
+        "afterClipIndex": {
+          "description": "Transition into this main-lane clip (`transition.*`).",
+          "type": "integer",
+          "minimum": 1
+        },
         "keyframes": {
-          "description": "`[{ t, value }]`, clip-local seconds.",
+          "description": "`[{ t, value, interp?, … }]` on the parameter's clock.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "t": {
-                "description": "Clip-local time, seconds.",
+                "description": "Time on the parameter's clock: clip-local seconds (clip.*), output seconds (text, bus, master, finishing) or transition progress 0–1.",
+                "type": "number"
+              },
+              "value": {
+                "description": "Value at `t` (clamped to the parameter's range).",
+                "type": "number"
+              },
+              "interp": {
+                "description": "Segment to the next key: hold, linear or bezier (omitted = the legacy `easing`, linear by default).",
+                "type": "string",
+                "enum": [
+                  "hold",
+                  "linear",
+                  "bezier"
+                ]
+              },
+              "easing": {
+                "description": "Legacy easing `{ type, x1, y1, x2, y2 }` (used when `interp` is omitted).",
+                "type": "object"
+              },
+              "inT": {
+                "description": "Bezier in handle: time offset (≤ 0).",
+                "type": "number",
+                "maximum": 0
+              },
+              "inV": {
+                "description": "Bezier in handle: value offset.",
+                "type": "number"
+              },
+              "outT": {
+                "description": "Bezier out handle: time offset (≥ 0).",
                 "type": "number",
                 "minimum": 0
               },
-              "value": {
-                "description": "Value at `t`.",
+              "outV": {
+                "description": "Bezier out handle: value offset.",
                 "type": "number"
               }
             },
@@ -535,8 +590,6 @@
       },
       "required": [
         "op",
-        "clipId",
-        "prop",
         "keyframes"
       ]
     },

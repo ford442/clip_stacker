@@ -14,6 +14,7 @@
  * fields clamped, never thrown on, so a hand-edited project still loads.
  */
 
+import { readAutomationMap, type AutomationMap } from '../automation/curve';
 import {
   COMPRESSOR_LIMITS,
   DEFAULT_COMPRESSOR,
@@ -133,6 +134,8 @@ export interface MasterBusSettings {
   fx?: BusEffect[];
   /** Export-only: normalize the delivered file to this loudness. */
   loudness?: LoudnessTarget;
+  /** Keyframed master FX parameters (`master.*` registry ids with the effect id), output seconds. */
+  automation?: AutomationMap;
 }
 
 /** Effects per chain (each EQ band is one more engine stage). */
@@ -350,14 +353,36 @@ export function normalizeLoudnessTarget(raw: unknown): LoudnessTarget | undefine
   };
 }
 
+/**
+ * Drop the curves of effects that are no longer in `fx` (keys `param@effectId`).
+ * Lanes without an effect id (the duck's) are kept. Undefined when nothing is left.
+ */
+export function pruneEffectAutomation(
+  automation: AutomationMap | undefined,
+  fx: readonly BusEffect[] | undefined,
+): AutomationMap | undefined {
+  if (!automation) return undefined;
+  const ids = new Set((fx ?? []).map((effect) => effect.id));
+  let pruned: AutomationMap | undefined;
+  for (const key of Object.keys(automation)) {
+    const at = key.indexOf('@');
+    if (at < 0 || ids.has(key.slice(at + 1))) continue;
+    pruned ??= { ...automation };
+    delete pruned[key];
+  }
+  if (!pruned) return automation;
+  return Object.keys(pruned).length > 0 ? pruned : undefined;
+}
+
 /** Coerce the master bus; undefined when it has neither effects nor a target. */
 export function normalizeMasterBus(raw: unknown): MasterBusSettings | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const m = raw as { fx?: unknown; loudness?: unknown };
+  const m = raw as { fx?: unknown; loudness?: unknown; automation?: unknown };
   const fx = normalizeBusEffects(m.fx);
   const loudness = normalizeLoudnessTarget(m.loudness);
-  if (!fx && !loudness) return undefined;
-  return { ...(fx ? { fx } : {}), ...(loudness ? { loudness } : {}) };
+  const automation = pruneEffectAutomation(readAutomationMap(m.automation), fx);
+  if (!fx && !loudness && !automation) return undefined;
+  return { ...(fx ? { fx } : {}), ...(loudness ? { loudness } : {}), ...(automation ? { automation } : {}) };
 }
 
 /** True when the effect would process audio (enabled; an EQ with an enabled band). */

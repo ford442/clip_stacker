@@ -18,9 +18,11 @@
 // through a delay line as long as the master chain + final stage look-ahead,
 // so tap frame N and output frame N are the same timeline frame.
 
+#include "curve.h"
 #include "effects.h"
 #include "loudness.h"
 
+#include <limits>
 #include <vector>
 
 namespace media_engine {
@@ -32,16 +34,20 @@ class BusChain {
    * Build from `count` rows (disabled and unknown rows dropped). Ducker rows
    * are not stages: the first enabled one is returned through `ducker` (null
    * when none). `limiters_only` keeps nothing but limiters (the final stage).
-   * False on OOM.
+   * `row_stage` (optional, `count` ints) receives each row's stage index, or
+   * -1 for a row that is not one. False on OOM.
    */
   bool build(const double* rows, int count, double sample_rate, int channels, bool limiters_only,
-             const double** ducker);
+             const double** ducker, int* row_stage = nullptr);
 
   /** True when `rows` would build the same stage sequence (and latency). Never allocates. */
   bool matches(const double* rows, int count, const double** ducker) const;
 
   /** Retune in place; false (nothing changed) when the rows' structure differs. */
   bool retune(const double* rows, int count, const double** ducker);
+
+  /** Retune one stage from `row` (its kind unchanged), state kept: automation's per-control-block step. */
+  void retune_stage(int stage, const double* row);
 
   bool empty() const { return order_.empty(); }
   int latency() const { return latency_; }
@@ -71,6 +77,8 @@ class BusChain {
    */
   template <typename Visit>
   bool walk(const double* rows, int count, const double** ducker, Visit&& visit) const;
+  /** Append the stage `row` builds (nothing for a limiter whose design fails). */
+  void build_stage(const double* row, double kind, double sample_rate, int channels);
   /** Kind sequence plus limiter look-aheads: what `retune` must match. */
   bool signature(const double* rows, int count, std::vector<long long>* out, const double** ducker) const;
 
@@ -122,6 +130,12 @@ class BusGraph {
   void process(const float* lanes, float* out, float* taps, int frames);
   void process(const float* lanes, float* out, int frames) { process(lanes, out, nullptr, frames); }
 
+  /** See `bus_graph_set_automation`. */
+  int set_automation(const double* rows, int row_count, const double* keys, int key_count);
+  /** Timeline frame of the next input frame (automation's clock). */
+  void set_position(double frame);
+  bool automated() const { return !auto_.empty(); }
+
   /** `MIX_METER_*` layout; returns the count written. Gain-reduction peaks restart. */
   int meters(double* out, int capacity);
   void reset_meter();
@@ -140,8 +154,35 @@ class BusGraph {
     /** Index of this lane's output tap, or -1. */
     int tap = -1;
   };
+  /** Where an effect row ended up: a lane chain stage, a lane's duck, or a master / final stage. */
+  enum class Where : unsigned char { kNone, kLane, kDuck, kMaster, kFinal };
+  struct RowTarget {
+    Where where = Where::kNone;
+    int lane = 0;
+    int stage = 0;
+  };
+  /** One automated field. `curve` reads `auto_keys_`. */
+  struct AutoField {
+    int row = 0;
+    int field = 0;
+    double min = 0;
+    double max = 0;
+    /**
+     * Frames between the timeline frame entering the graph and the one this
+     * stage hears: 0 on a lane, the lanes' delay compensation on the master,
+     * and the master's look-ahead on top of that for the final stage.
+     */
+    long long delay = 0;
+    /** The value last written (NaN until the first sample). */
+    double value = std::numeric_limits<double>::quiet_NaN();
+    Curve curve;
+  };
   static bool valid_range(int first, int count, int effect_count);
   void restart_reduction_peaks();
+  /** Redesign the stage `row` built from `rows_` (state kept). */
+  void retune_row(int row);
+  /** Sample every automated field at `pos_` and retune what moved. */
+  void apply_automation();
   int validate(const BusLayout& layout) const;
   /** The per-frame loop; `Taps` = the graph has output taps (`taps` may still be null). */
   template <bool Taps>
@@ -166,6 +207,16 @@ class BusGraph {
   int tap_pos_ = 0;
   /** `tap_count_` delay lines of `tap_delay_` interleaved frames, tap-major. */
   std::vector<float> tap_ring_;
+  /** The layout's effect rows, and the live copy automation writes into. */
+  std::vector<double> base_rows_;
+  std::vector<double> rows_;
+  std::vector<RowTarget> targets_;
+  std::vector<AutoField> auto_;
+  std::vector<double> auto_keys_;
+  /** Timeline frame of the next input frame. */
+  long long pos_ = 0;
+  /** Sample the automation on the next frame whatever its phase (a new curve, position or layout). */
+  bool auto_pending_ = true;
 };
 
 }  // namespace media_engine

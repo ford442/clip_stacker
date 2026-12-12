@@ -7,6 +7,7 @@ import type { Clip } from '../types';
 import { withNestedInstances } from '../composition/nestedSequences';
 import { DEFAULT_FINISHING } from '../finishing/finishing';
 import { resolveTimelineFinishing } from '../finishing/finishing';
+import { resolveFinishingAt } from '../finishing/finishingAutomation';
 import { isColorManagementActive } from '../finishing/colorManagement';
 import { grainFrameSeedFromTime } from '../finishing/grain';
 import { layerWarpDrawParams, transitionWarpParams } from '../composition/clipTransform';
@@ -268,6 +269,7 @@ export class TimelinePreviewEngine implements TimelineCompositor {
               toUvOffset: [toLetterbox.uvOffset[0], toLetterbox.uvOffset[1]],
               destRect: { x: 0, y: 0, w: 1, h: 1 },
               custom: layer.crossfade.params,
+              automation: layer.crossfade.automation,
               ...transitionWarpParams(layer, nextLayer),
               clear: isFirstLayer,
             };
@@ -422,7 +424,8 @@ export class TimelinePreviewEngine implements TimelineCompositor {
     if (finishing || isColorManagementActive(colorManagement)) {
       const frameIndex =
         options?.frameIndex ?? grainFrameSeedFromTime(plan.globalTime);
-      this.engine.applyFinishing(finishing ?? DEFAULT_FINISHING, {
+      // Keyframed finishing fields take their value at this frame's output time.
+      this.engine.applyFinishing(finishing ? resolveFinishingAt(finishing, plan.globalTime) : DEFAULT_FINISHING, {
         frameIndex,
         colorManagement,
         ...(options?.graphicsOverlay ? { graphicsOverlay: options.graphicsOverlay } : {}),

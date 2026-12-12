@@ -1,6 +1,7 @@
 # The bus DSP on its own: what the preview's AudioWorklet runs
 # (media_engine_fx.wasm) and a subset of the full module.
 set(MEDIA_ENGINE_FX_SOURCES
+  src/curve.cpp
   src/resampler.cpp
   src/eq.cpp
   src/dynamics.cpp
@@ -48,6 +49,8 @@ clip_stacker_wasm_module(media_engine
     _mix_fx_session_meters
     _mix_bus_session_tap_count
     _mix_bus_session_range
+    _mix_bus_session_set_automation
+    _automation_curve_sample
     _loudness_meter_create
     _loudness_meter_process
     _loudness_meter_read
@@ -87,6 +90,8 @@ clip_stacker_standalone_wasm(media_engine_fx
     _bus_graph_reset_meter
     _bus_graph_reset
     _bus_graph_destroy
+    _bus_graph_set_automation
+    _bus_graph_set_position
     _loudness_meter_create
     _loudness_meter_process
     _loudness_meter_read

@@ -3,6 +3,7 @@ import { createClipId } from '../media/media';
 import {
   normalizeBusEffects,
   normalizeLaneDuck,
+  pruneEffectAutomation,
   type BusEffect,
   type LaneDuck,
 } from '../audio/audioBus';
@@ -187,6 +188,10 @@ export function setTrackAudioFx(
     const patched = { ...t };
     if (next) patched.audioFx = next;
     else delete patched.audioFx;
+    // A removed effect takes its curves with it (undo brings both back).
+    const automation = pruneEffectAutomation(t.automation, next);
+    if (automation) patched.automation = automation;
+    else delete patched.automation;
     return patched;
   });
 }

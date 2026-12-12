@@ -200,6 +200,58 @@ TEST_CASE(bus_graph_process_update_meters_and_reset_never_allocate) {
   bus_graph_destroy(g);
 }
 
+
+TEST_CASE(automated_bus_graph_process_update_seek_and_resend_never_allocate) {
+  // Curves on a lane compressor, the duck and the final limiter, played with
+  // retunes, seeks and curve edits (same size) as the worklet sees them.
+  const Packed layout(-24.0);
+  const Packed retuned(-30.0);
+  BusGraphHandle* g = bus_graph_create(kRate, 2, layout.effects.data(), layout.effect_count(), layout.buses.data(), 2,
+                                       layout.master_first, layout.master_count, 0.0, layout.final_first,
+                                       layout.final_count, MIX_BUS_FLAG_METER);
+  CHECK(g != nullptr);
+  if (!g) return;
+  // [ROW, FIELD, KEY_FIRST, KEY_COUNT, MIN, MAX]
+  const std::vector<double> rows = {3, MIX_FX_THRESHOLD_DB, 0, 3, -60, 0,  6, MIX_FX_RANGE_DB, 3, 2, 0, 40,
+                                    9, MIX_FX_THRESHOLD_DB, 5, 2, -60, 0};
+  std::vector<double> keys = {0,   -30, MIX_EASING_VALUE_BEZIER, 0.3, 5, 0.7, -5,  //
+                              2,   -12, MIX_EASING_HOLD,         0,   0, 1,   1,   //
+                              4,   -20, MIX_EASING_LINEAR,       0,   0, 1,   1,   //
+                              0,   3,   MIX_EASING_LINEAR,       0,   0, 1,   1,   //
+                              5,   18,  MIX_EASING_LINEAR,       0,   0, 1,   1,   //
+                              0,   -0.5, MIX_EASING_BEZIER,      0.4, 0, 0.6, 1,   //
+                              6,   -6,  MIX_EASING_LINEAR,       0,   0, 1,   1};
+  const int key_count = static_cast<int>(keys.size() / MIX_KEY_STRIDE);
+  CHECK(bus_graph_set_automation(g, rows.data(), 3, keys.data(), key_count) == CS_OK);
+  std::vector<float> lanes(static_cast<size_t>(3) * kQuantum * 2);
+  std::vector<float> out(static_cast<size_t>(kQuantum) * 2);
+  long long frame = 0;
+  int failures = 0;
+  const long long n = allocations_in([&] {
+    for (int q = 0; q < 8 * kRate / kQuantum; ++q, frame += kQuantum) {
+      fill_quantum(&lanes, frame);
+      bus_graph_process(g, lanes.data(), out.data(), kQuantum);
+      if (q % 23 == 0) {
+        const Packed& p = (q / 23) % 2 ? retuned : layout;
+        failures += bus_graph_update(g, p.effects.data(), p.effect_count(), p.buses.data(), 2, p.master_first,
+                                     p.master_count, 0.0, p.final_first, p.final_count) != CS_OK;
+      }
+      if (q % 41 == 0) {
+        // A curve edit while playing: same shape, a moved key.
+        keys[1] = -30.0 + (q % 7);
+        failures += bus_graph_set_automation(g, rows.data(), 3, keys.data(), key_count) != CS_OK;
+      }
+      if (q == 1500) {
+        bus_graph_reset(g);
+        failures += bus_graph_set_position(g, 0.5 * kRate) != CS_OK;
+      }
+    }
+  });
+  CHECK(n == 0);
+  CHECK(failures == 0);
+  for (float v : out) CHECK(std::isfinite(v));
+  bus_graph_destroy(g);
+}
 TEST_CASE(loudness_meter_never_allocates_after_create) {
   LoudnessMeterHandle* m = loudness_meter_create(kRate, 2);
   CHECK(m != nullptr);

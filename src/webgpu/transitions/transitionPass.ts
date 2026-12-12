@@ -1,11 +1,16 @@
 import type { GpuProfiler } from '../gpuProfiler';
 import {
   buildTransitionShader,
+  CURVE_COUNTS_UNIFORM_OFFSET,
+  CURVE_KEYS_UNIFORM_OFFSET,
   FROM_WARP_UNIFORM_OFFSET,
   TO_WARP_UNIFORM_OFFSET,
   TRANSITION_UNIFORM_FLOATS,
   WARP_MASK_UNIFORM_OFFSET,
 } from './shaderTemplate';
+import { compileCurve, sampleCompiledCurve } from '../../automation/curve';
+import { TRANSITION_CUSTOM_PARAM_IDS } from '../../automation/transitionSlots';
+import { GPU_CURVE_SLOT_FLOATS, packGpuCurve } from '../automationCurve';
 import { packWarpUniforms } from '../../composition/clipTransform';
 import {
   getTransitionDef,
@@ -24,6 +29,9 @@ export interface TransitionPipelineCache {
   setMaskImage(source: ImageBitmap | HTMLCanvasElement | OffscreenCanvas | null): void;
   destroy(): void;
 }
+
+/** `custom0` … `custom3`. */
+const CUSTOM_UNIFORM_OFFSET = 15;
 
 /** Cap on live transition pipelines — custom shaders would otherwise grow this without bound. */
 const MAX_CACHED_PIPELINES = 64;
@@ -172,13 +180,18 @@ export function createTransitionPipelineCache(
   };
 }
 
+/**
+ * Pack one draw's uniforms. Returns how many f32s to upload: the curve keys
+ * only when a slot is automated (their counts, always written, say whether
+ * the shader reads them).
+ */
 export function writeTransitionUniforms(
   buffer: Float32Array,
   canvasWidth: number,
   canvasHeight: number,
   params: TransitionRenderParams,
   transitionId: string,
-): void {
+): number {
   const dest = params.destRect ?? { x: 0, y: 0, w: 1, h: 1 };
   const def = getTransitionDef(transitionId);
   const [c0, c1, c2, c3] = resolveCustomUniforms(def, params.custom);
@@ -198,10 +211,10 @@ export function writeTransitionUniforms(
   buffer[12] = dest.y;
   buffer[13] = dest.w;
   buffer[14] = dest.h;
-  buffer[15] = c0;
-  buffer[16] = c1;
-  buffer[17] = c2;
-  buffer[18] = c3;
+  buffer[CUSTOM_UNIFORM_OFFSET] = c0;
+  buffer[CUSTOM_UNIFORM_OFFSET + 1] = c1;
+  buffer[CUSTOM_UNIFORM_OFFSET + 2] = c2;
+  buffer[CUSTOM_UNIFORM_OFFSET + 3] = c3;
   buffer[19] = 0;
 
   packWarpUniforms(buffer, FROM_WARP_UNIFORM_OFFSET, params.fromWarpMatrix);
@@ -210,6 +223,29 @@ export function writeTransitionUniforms(
   buffer[WARP_MASK_UNIFORM_OFFSET + 1] = params.toWarpMasked ? 1 : 0;
   buffer[WARP_MASK_UNIFORM_OFFSET + 2] = 0;
   buffer[WARP_MASK_UNIFORM_OFFSET + 3] = 0;
+  return writeCustomCurves(buffer, params);
+}
+
+/**
+ * `curveCounts` and `curveKeys`. A curve longer than the shader reads
+ * (`CURVE_MAX_GPU_KEYS`) is sampled here into its `customN` slot instead.
+ */
+function writeCustomCurves(buffer: Float32Array, params: TransitionRenderParams): number {
+  let upload = CURVE_KEYS_UNIFORM_OFFSET;
+  for (let slot = 0; slot < TRANSITION_CUSTOM_PARAM_IDS.length; slot++) {
+    buffer[CURVE_COUNTS_UNIFORM_OFFSET + slot] = 0;
+    const keys = params.automation?.[TRANSITION_CUSTOM_PARAM_IDS[slot]!];
+    if (!keys || keys.length === 0) continue;
+    const curve = compileCurve(keys);
+    const offset = CURVE_KEYS_UNIFORM_OFFSET + slot * GPU_CURVE_SLOT_FLOATS;
+    if (packGpuCurve(curve, buffer, offset)) {
+      buffer[CURVE_COUNTS_UNIFORM_OFFSET + slot] = curve.count;
+      upload = TRANSITION_UNIFORM_FLOATS;
+    } else {
+      buffer[CUSTOM_UNIFORM_OFFSET + slot] = sampleCompiledCurve(curve, params.progress, 0);
+    }
+  }
+  return upload;
 }
 
 export function renderTransitionPass(
@@ -231,14 +267,14 @@ export function renderTransitionPass(
     profiler?: GpuProfiler | null;
   },
 ): void {
-  writeTransitionUniforms(
+  const floats = writeTransitionUniforms(
     uniformData,
     canvasWidth,
     canvasHeight,
     params,
     transitionId,
   );
-  device.queue.writeBuffer(uniformBuffer, 0, uniformData as BufferSource);
+  device.queue.writeBuffer(uniformBuffer, 0, uniformData as BufferSource, 0, floats);
 
   // Same colour space as the layer draws (`importColorSpaceFor`), so a
   // crossfade does not shift a managed timeline's colours.

@@ -58,6 +58,7 @@ export function integrateRateToSourceOffset(
   const track = sortKeyframes(keyframes).map((k) => ({
     t: k.t,
     value: clampClipPlaybackRate(k.value),
+    interp: k.interp,
   }));
 
   if (track.length === 1) {
@@ -91,7 +92,19 @@ export function integrateRateToSourceOffset(
       continue;
     }
 
-    // Integrate linear ramp a→b from cursor to segEnd
+    if (a.interp === 'hold') {
+      integral += a.value * (segEnd - cursor);
+      cursor = segEnd;
+      continue;
+    }
+    if (a.interp === 'bezier') {
+      integral += integrateSampled(keyframes, cursor, segEnd);
+      cursor = segEnd;
+      continue;
+    }
+
+    // Integrate linear ramp a→b from cursor to segEnd (legacy eased
+    // segments too, as they always have been, so old projects keep timing).
     const u0 = (cursor - a.t) / span;
     const u1 = (segEnd - a.t) / span;
     // ∫_{u0}^{u1} (a + (b-a)*u) * span du = span * [a*u + (b-a)*u²/2]_{u0}^{u1}
@@ -108,6 +121,18 @@ export function integrateRateToSourceOffset(
   }
 
   return Math.max(0, integral);
+}
+
+/** Composite Simpson over a curved (v2 bezier) rate segment; the rate is clamped per sample. */
+const SIMPSON_INTERVALS = 16;
+function integrateSampled(keyframes: Keyframe[], from: number, to: number): number {
+  const h = (to - from) / SIMPSON_INTERVALS;
+  let sum = 0;
+  for (let i = 0; i <= SIMPSON_INTERVALS; i++) {
+    const weight = i === 0 || i === SIMPSON_INTERVALS ? 1 : i % 2 === 1 ? 4 : 2;
+    sum += weight * clampClipPlaybackRate(sampleKeyframes(keyframes, from + i * h, 1));
+  }
+  return (sum * h) / 3;
 }
 
 /** Source media time (seconds) at an output-local position within the clip. */

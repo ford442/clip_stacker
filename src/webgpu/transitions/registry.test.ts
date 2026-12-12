@@ -21,7 +21,14 @@ import {
   createTransitionPipelineCache,
   renderTransitionPass,
   TRANSITION_UNIFORM_FLOATS,
+  writeTransitionUniforms,
 } from './transitionPass';
+import {
+  CURVE_COUNTS_UNIFORM_OFFSET,
+  CURVE_KEYS_UNIFORM_OFFSET,
+} from './shaderTemplate';
+import { GPU_CURVE_SLOT_FLOATS, GPU_CURVE_SLOT_VEC4S } from '../automationCurve';
+import { CURVE_MAX_GPU_KEYS, sampleKeyframes } from '../../automation/curve';
 import { createFakeGpu, fakeRenderParams, stubGpuGlobals } from './gpuTestStub';
 import { getTransitionXfadeName } from '../../timeline/transitions';
 
@@ -58,7 +65,12 @@ describe('webgpu/transitions/registry', () => {
       const shader = buildTransitionShader(def);
       expect(shader).toContain('fn transitionEffect');
       expect(shader).toContain('texture_external');
-      expect(shader).toContain(def.wgslBody.trim());
+      // … with u.custom0 … u.custom3 read through the automated values.
+      expect(shader).toContain(
+        def.wgslBody.trim().replace(/\bu\.custom([0-3])\b/g, (_, i: string) => `transitionCustom.${'xyzw'[Number(i)]!}`),
+      );
+      const effect = shader.slice(shader.indexOf('fn transitionEffect'), shader.indexOf('@vertex'));
+      expect(effect).not.toMatch(/\bu\.custom[0-3]\b/);
     }
   });
 
@@ -156,7 +168,12 @@ describe('webgpu/transitions smoke render', () => {
       expect(gpu.pipelineCount).toBe(1);
       // The compiled module is the template wrapped around this transition's body.
       const shader = gpu.shaderCodes.at(-1)!;
-      expect(shader).toContain(def.wgslBody.trim());
+      // … with u.custom0 … u.custom3 read through the automated values.
+      expect(shader).toContain(
+        def.wgslBody.trim().replace(/\bu\.custom([0-3])\b/g, (_, i: string) => `transitionCustom.${'xyzw'[Number(i)]!}`),
+      );
+      const effect = shader.slice(shader.indexOf('fn transitionEffect'), shader.indexOf('@vertex'));
+      expect(effect).not.toMatch(/\bu\.custom[0-3]\b/);
       expect(shader).toContain('fn transitionEffect');
       // from/to external textures, uniforms, and the wipe mask are all bound.
       expect(gpu.bindGroups[0]!.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4]);
@@ -254,7 +271,10 @@ describe('webgpu/transitions smoke render', () => {
 
     const { gpu } = smokeRender(id, 0.75);
     expect(gpu.drawCalls).toEqual([6]);
-    expect(gpu.shaderCodes.at(-1)).toContain(`result = (${expression});`);
+    // u.custom0 reads the (possibly automated) value of slot 0.
+    expect(gpu.shaderCodes.at(-1)).toContain(
+      'result = (mix(sampleTo(uv), sampleFrom(uv), u.progress * transitionCustom.x));',
+    );
     // FFmpeg export still has a fallback name for the custom shader.
     expect(getXfadeName(id)).toBe('fade');
   });
@@ -281,5 +301,70 @@ describe('webgpu/transitions smoke render', () => {
     const gpu = createFakeGpu();
     const cache = createTransitionPipelineCache(gpu.device, 'bgra8unorm');
     expect(() => cache.getOrCreatePipeline('nope')).toThrow(/Unknown transition shader/);
+  });
+
+  it('uploads only the static uniforms when nothing is automated', () => {
+    const { gpu } = smokeRender('radialIris', 0.5, { centerX: 0.3 });
+    const u = gpu.writtenUniforms[0]!;
+    expect(u.length).toBe(CURVE_KEYS_UNIFORM_OFFSET);
+    // No curve in any slot: the shader passes custom0 … custom3 through.
+    expect(Array.from(u.subarray(CURVE_COUNTS_UNIFORM_OFFSET, CURVE_COUNTS_UNIFORM_OFFSET + 4))).toEqual([0, 0, 0, 0]);
+  });
+
+  it('packs an automated slot as a curve the shader samples over progress', () => {
+    const gpu = createFakeGpu();
+    const cache = createTransitionPipelineCache(gpu.device, 'bgra8unorm');
+    const uniformData = new Float32Array(TRANSITION_UNIFORM_FLOATS);
+    const automation = {
+      'transition.custom1': [
+        { t: 0, value: 0.1, interp: 'bezier' as const, outT: 0.2, outV: 0.3 },
+        { t: 1, value: 0.9 },
+      ],
+    };
+    renderTransitionPass(
+      gpu.device,
+      cache,
+      gpu.sampler,
+      gpu.uniformBuffer,
+      uniformData,
+      {} as VideoFrame,
+      {} as VideoFrame,
+      'radialIris',
+      { ...fakeRenderParams(0.5, { centerX: 0.3, centerY: 0.6 }), automation },
+      1920,
+      1080,
+      { view: gpu.context.getCurrentTexture().createView() },
+    );
+    const u = gpu.writtenUniforms[0]!;
+    expect(u.length).toBe(TRANSITION_UNIFORM_FLOATS);
+    expect(Array.from(u.subarray(CURVE_COUNTS_UNIFORM_OFFSET, CURVE_COUNTS_UNIFORM_OFFSET + 4))).toEqual([0, 2, 0, 0]);
+    // The constant stays in its slot (the shader ignores it while a curve is there).
+    expect(u[16]).toBeCloseTo(0.6);
+    const slot1 = CURVE_KEYS_UNIFORM_OFFSET + GPU_CURVE_SLOT_FLOATS;
+    // (time, value, kind, x1), (y1, x2, y2, 0) per key: kind 5 = value bezier.
+    expect(Array.from(u.subarray(slot1, slot1 + 8)).map((v) => Math.round(v * 1e6) / 1e6)).toEqual([
+      0, 0.1, 5, 0.2, 0.3, 0.666667, 0, 0,
+    ]);
+    expect(u[slot1 + 8]).toBe(1);
+    expect(u[slot1 + 9]).toBeCloseTo(0.9);
+  });
+
+  it('samples a curve longer than the shader reads on the CPU', () => {
+    const length = CURVE_MAX_GPU_KEYS + 4;
+    const keys = Array.from({ length }, (_, i) => ({ t: i / (length - 1), value: i % 2 }));
+    const uniformData = new Float32Array(TRANSITION_UNIFORM_FLOATS);
+    const params = { ...fakeRenderParams(0.31), automation: { 'transition.custom0': keys } };
+    const upload = writeTransitionUniforms(uniformData, 1920, 1080, params, 'radialIris');
+    expect(upload).toBe(CURVE_KEYS_UNIFORM_OFFSET);
+    expect(uniformData[CURVE_COUNTS_UNIFORM_OFFSET]).toBe(0);
+    expect(uniformData[15]).toBeCloseTo(sampleKeyframes(keys, 0.31, 0), 6);
+  });
+
+  it('samples custom slots once per draw in the vertex stage', () => {
+    const shader = buildTransitionShader(getTransitionDef('radialIris')!);
+    expect(shader).toContain('@location(1) @interpolate(flat) custom: vec4<f32>');
+    expect(shader).toContain('automatedCustom(3u, u.custom3)');
+    expect(shader).toContain('fn automationCurveSample(base: u32, count: u32, t: f32) -> f32');
+    expect(shader).toContain(`curveKeys: array<vec4<f32>, ${4 * GPU_CURVE_SLOT_VEC4S}>`);
   });
 });

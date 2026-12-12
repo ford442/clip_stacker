@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <new>
 
 namespace media_engine {
@@ -76,7 +77,8 @@ bool BusChain::signature(const double* rows, int count, std::vector<long long>* 
 }
 
 bool BusChain::build(const double* rows, int count, double sample_rate, int channels, bool limiters_only,
-                     const double** ducker) {
+                     const double** ducker, int* row_stage) {
+  if (row_stage) std::fill(row_stage, row_stage + count, -1);
   sample_rate_ = sample_rate;
   channels_ = channels;
   limiters_only_ = limiters_only;
@@ -99,33 +101,39 @@ bool BusChain::build(const double* rows, int count, double sample_rate, int chan
     if (row[MIX_FX_ENABLED] == 0.0) continue;
     const double kind = row[MIX_FX_KIND];
     if (limiters_only && kind != MIX_FX_LIMITER) continue;
-    if (is_eq_kind(kind)) {
-      biquads_.emplace_back();
-      biquads_.back().design(row, sample_rate);
-      order_.push_back({kBiquad, static_cast<int>(biquads_.size()) - 1});
-    } else if (kind == MIX_FX_COMPRESSOR) {
-      compressors_.emplace_back();
-      compressors_.back().design(row, sample_rate);
-      order_.push_back({kCompressor, static_cast<int>(compressors_.size()) - 1});
-    } else if (kind == MIX_FX_GATE) {
-      gates_.emplace_back();
-      gates_.back().design(row, sample_rate);
-      order_.push_back({kGate, static_cast<int>(gates_.size()) - 1});
-    } else if (kind == MIX_FX_DEESSER) {
-      deessers_.emplace_back();
-      deessers_.back().design(row, sample_rate);
-      order_.push_back({kDeEsser, static_cast<int>(deessers_.size()) - 1});
-    } else if (kind == MIX_FX_LIMITER) {
-      limiters_.emplace_back();
-      if (!limiters_.back().design(row, sample_rate, channels)) {
-        limiters_.pop_back();
-        continue;
-      }
-      latency_ += limiters_.back().latency();
-      order_.push_back({kLimiter, static_cast<int>(limiters_.size()) - 1});
-    }
+    const size_t before = order_.size();
+    build_stage(row, kind, sample_rate, channels);
+    if (row_stage && order_.size() > before) row_stage[i] = static_cast<int>(before);
   }
   return true;
+}
+
+void BusChain::build_stage(const double* row, double kind, double sample_rate, int channels) {
+  if (is_eq_kind(kind)) {
+    biquads_.emplace_back();
+    biquads_.back().design(row, sample_rate);
+    order_.push_back({kBiquad, static_cast<int>(biquads_.size()) - 1});
+  } else if (kind == MIX_FX_COMPRESSOR) {
+    compressors_.emplace_back();
+    compressors_.back().design(row, sample_rate);
+    order_.push_back({kCompressor, static_cast<int>(compressors_.size()) - 1});
+  } else if (kind == MIX_FX_GATE) {
+    gates_.emplace_back();
+    gates_.back().design(row, sample_rate);
+    order_.push_back({kGate, static_cast<int>(gates_.size()) - 1});
+  } else if (kind == MIX_FX_DEESSER) {
+    deessers_.emplace_back();
+    deessers_.back().design(row, sample_rate);
+    order_.push_back({kDeEsser, static_cast<int>(deessers_.size()) - 1});
+  } else if (kind == MIX_FX_LIMITER) {
+    limiters_.emplace_back();
+    if (!limiters_.back().design(row, sample_rate, channels)) {
+      limiters_.pop_back();
+      return;
+    }
+    latency_ += limiters_.back().latency();
+    order_.push_back({kLimiter, static_cast<int>(limiters_.size()) - 1});
+  }
 }
 
 bool BusChain::matches(const double* rows, int count, const double** ducker) const {
@@ -150,26 +158,31 @@ bool BusChain::retune(const double* rows, int count, const double** ducker) {
         kind != MIX_FX_LIMITER) {
       continue;
     }
-    const Stage& s = order_[stage++];
-    switch (s.kind) {
-      case kBiquad:
-        biquads_[s.index].design(row, sample_rate_, true);
-        break;
-      case kCompressor:
-        compressors_[s.index].design(row, sample_rate_, true);
-        break;
-      case kGate:
-        gates_[s.index].design(row, sample_rate_, true);
-        break;
-      case kDeEsser:
-        deessers_[s.index].design(row, sample_rate_, true);
-        break;
-      case kLimiter:
-        limiters_[s.index].retune(row, sample_rate_);
-        break;
-    }
+    retune_stage(static_cast<int>(stage++), row);
   }
   return true;
+}
+
+void BusChain::retune_stage(int stage, const double* row) {
+  if (stage < 0 || stage >= static_cast<int>(order_.size())) return;
+  const Stage& s = order_[static_cast<size_t>(stage)];
+  switch (s.kind) {
+    case kBiquad:
+      biquads_[s.index].design(row, sample_rate_, true);
+      break;
+    case kCompressor:
+      compressors_[s.index].design(row, sample_rate_, true);
+      break;
+    case kGate:
+      gates_[s.index].design(row, sample_rate_, true);
+      break;
+    case kDeEsser:
+      deessers_[s.index].design(row, sample_rate_, true);
+      break;
+    case kLimiter:
+      limiters_[s.index].retune(row, sample_rate_);
+      break;
+  }
 }
 
 void BusChain::reset() {
@@ -257,6 +270,28 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
   lanes_.clear();
   if (!cs::try_reserve(lanes_, static_cast<size_t>(l.bus_count) + 1)) return CS_ENOMEM;
   lanes_.resize(static_cast<size_t>(l.bus_count) + 1);
+  // The effect rows, kept: automation redesigns a stage from its row.
+  const size_t row_doubles = static_cast<size_t>(l.effect_count) * MIX_FX_STRIDE;
+  if (!cs::try_reserve(base_rows_, row_doubles) || !cs::try_reserve(rows_, row_doubles) ||
+      !cs::try_reserve(targets_, static_cast<size_t>(l.effect_count))) {
+    return CS_ENOMEM;
+  }
+  base_rows_.assign(l.effects, l.effects + row_doubles);
+  rows_.assign(l.effects, l.effects + row_doubles);
+  targets_.assign(static_cast<size_t>(l.effect_count), RowTarget{});
+  std::vector<int> stage_of;
+  if (!cs::try_reserve(stage_of, static_cast<size_t>(l.effect_count))) return CS_ENOMEM;
+  auto record = [&](Where where, int lane, int first, int count) {
+    for (int i = 0; i < count; ++i) {
+      if (stage_of[static_cast<size_t>(i)] >= 0) {
+        targets_[static_cast<size_t>(first) + static_cast<size_t>(i)] = {where, lane, stage_of[static_cast<size_t>(i)]};
+      }
+    }
+  };
+  auto_.clear();
+  auto_keys_.clear();
+  pos_ = 0;
+  auto_pending_ = true;
   lane_latency_ = 0;
   tap_count_ = 0;
   bool any = false;
@@ -265,16 +300,21 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
     Lane& lane = lanes_[b];
     if ((bus[MIX_BUS_FLAGS] & MIX_BUS_TAP) != 0) lane.tap = tap_count_++;
     const double* duck_row = nullptr;
+    stage_of.assign(static_cast<size_t>(bus[MIX_BUS_FX_COUNT]), -1);
     if (!lane.chain.build(l.effects + static_cast<size_t>(bus[MIX_BUS_FX_FIRST]) * MIX_FX_STRIDE,
-                          bus[MIX_BUS_FX_COUNT], sample_rate, channels, false, &duck_row)) {
+                          bus[MIX_BUS_FX_COUNT], sample_rate, channels, false, &duck_row, stage_of.data())) {
       return CS_ENOMEM;
     }
+    record(Where::kLane, b, bus[MIX_BUS_FX_FIRST], bus[MIX_BUS_FX_COUNT]);
     if (duck_row) {
       // A key must already be processed this frame: packed before this lane.
       const double key = duck_row[MIX_FX_KEY];
       if (key >= 0.0 && key < static_cast<double>(b)) {
         lane.key = static_cast<int>(key);
         lane.has_duck = lane.duck.design(duck_row, sample_rate);
+        if (lane.has_duck) {
+          targets_[static_cast<size_t>((duck_row - l.effects) / MIX_FX_STRIDE)] = {Where::kDuck, b, 0};
+        }
       }
     }
     any = any || !lane.chain.empty() || lane.has_duck;
@@ -288,12 +328,18 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
     lane.pdc.assign(pdc, 0.f);
     lane.pdc_pos = 0;
   }
+  stage_of.assign(static_cast<size_t>(l.master_count), -1);
   if (!master_.build(l.effects + static_cast<size_t>(l.master_first) * MIX_FX_STRIDE, l.master_count, sample_rate,
-                     channels, false, nullptr) ||
-      !final_.build(l.effects + static_cast<size_t>(l.final_first) * MIX_FX_STRIDE, l.final_count, sample_rate,
-                    channels, true, nullptr)) {
+                     channels, false, nullptr, stage_of.data())) {
     return CS_ENOMEM;
   }
+  record(Where::kMaster, 0, l.master_first, l.master_count);
+  stage_of.assign(static_cast<size_t>(l.final_count), -1);
+  if (!final_.build(l.effects + static_cast<size_t>(l.final_first) * MIX_FX_STRIDE, l.final_count, sample_rate,
+                    channels, true, nullptr, stage_of.data())) {
+    return CS_ENOMEM;
+  }
+  record(Where::kFinal, 0, l.final_first, l.final_count);
   const double gain_db = std::max(-60.0, std::min(60.0, l.output_gain_db));
   output_gain_ = gain_db == 0.0 ? 1.f : static_cast<float>(db_to_gain(gain_db));
   meter_on_ = (flags & MIX_BUS_FLAG_METER) != 0;
@@ -317,6 +363,8 @@ int BusGraph::retune(const BusLayout& l) {
   const int rc = validate(l);
   if (rc != CS_OK) return rc;
   if (l.bus_count != lane_count()) return CS_ESTATE;
+  // Automation addresses rows by index, so the row count is structure too.
+  if (static_cast<size_t>(l.effect_count) != targets_.size()) return CS_ESTATE;
   auto lane_rows = [&](int b) {
     const int* bus = l.buses + b * MIX_BUS_STRIDE;
     return l.effects + static_cast<size_t>(bus[MIX_BUS_FX_FIRST]) * MIX_FX_STRIDE;
@@ -339,17 +387,159 @@ int BusGraph::retune(const BusLayout& l) {
     return CS_ESTATE;
   }
 
+  // Same size, so this copies into the vectors' storage (no allocation).
+  std::copy(l.effects, l.effects + base_rows_.size(), base_rows_.begin());
+  std::copy(l.effects, l.effects + rows_.size(), rows_.begin());
+  // Automated fields keep the value their curve last gave them, so a retune
+  // (another field's slider) does not jump them back to the layout's value.
+  for (const AutoField& a : auto_) {
+    if (std::isfinite(a.value)) rows_[static_cast<size_t>(a.row) * MIX_FX_STRIDE + static_cast<size_t>(a.field)] = a.value;
+  }
+  auto live = [&](const double* layout_row) { return rows_.data() + (layout_row - l.effects); };
   for (int b = 0; b < l.bus_count; ++b) {
     Lane& lane = lanes_[b];
     const double* duck_row = nullptr;
-    lane.chain.retune(lane_rows(b), lane_count_of(b), &duck_row);
+    lane.chain.retune(live(lane_rows(b)), lane_count_of(b), &duck_row);
     if (lane.has_duck) lane.duck.design(duck_row, sample_rate_, true);
   }
-  master_.retune(master_rows, l.master_count, nullptr);
-  final_.retune(final_rows, l.final_count, nullptr);
+  master_.retune(live(master_rows), l.master_count, nullptr);
+  final_.retune(live(final_rows), l.final_count, nullptr);
   const double gain_db = std::max(-60.0, std::min(60.0, l.output_gain_db));
   output_gain_ = gain_db == 0.0 ? 1.f : static_cast<float>(db_to_gain(gain_db));
+  auto_pending_ = true;
   return CS_OK;
+}
+
+namespace {
+
+/** Fields a curve may drive; a limiter's look-ahead (ATTACK) is structure and is refused separately. */
+bool automatable_field(double field) {
+  return field == MIX_FX_FREQ || field == MIX_FX_GAIN_DB || field == MIX_FX_Q || field == MIX_FX_THRESHOLD_DB ||
+         field == MIX_FX_RATIO || field == MIX_FX_ATTACK || field == MIX_FX_RELEASE || field == MIX_FX_KNEE_DB ||
+         field == MIX_FX_HOLD || field == MIX_FX_RANGE_DB;
+}
+
+bool whole(double v) { return std::isfinite(v) && v == std::floor(v); }
+
+}  // namespace
+
+int BusGraph::set_automation(const double* rows, int row_count, const double* keys, int key_count) {
+  if (row_count < 0 || row_count > MIX_AUTO_MAX_ROWS || key_count < 0 || (row_count > 0 && !rows) ||
+      (key_count > 0 && !keys)) {
+    return CS_EINVAL;
+  }
+  // Validate everything first: a refused call leaves the old automation running.
+  const double effect_count = static_cast<double>(targets_.size());
+  for (int r = 0; r < row_count; ++r) {
+    const double* a = rows + static_cast<size_t>(r) * MIX_AUTO_STRIDE;
+    const double row = a[MIX_AUTO_ROW];
+    const double first = a[MIX_AUTO_KEY_FIRST];
+    const double count = a[MIX_AUTO_KEY_COUNT];
+    if (!whole(row) || row < 0 || row >= effect_count) return CS_EINVAL;
+    if (!automatable_field(a[MIX_AUTO_FIELD])) return CS_EINVAL;
+    if (!whole(first) || !whole(count) || first < 0 || count < 1 || first + count > static_cast<double>(key_count)) {
+      return CS_EINVAL;
+    }
+    if (!std::isfinite(a[MIX_AUTO_MIN]) || !std::isfinite(a[MIX_AUTO_MAX]) || a[MIX_AUTO_MIN] > a[MIX_AUTO_MAX]) {
+      return CS_EINVAL;
+    }
+    const double* base = base_rows_.data() + static_cast<size_t>(row) * MIX_FX_STRIDE;
+    if (base[MIX_FX_KIND] == MIX_FX_LIMITER && a[MIX_AUTO_FIELD] == MIX_FX_ATTACK) return CS_EINVAL;
+    double previous = -std::numeric_limits<double>::infinity();
+    for (int k = 0; k < static_cast<int>(count); ++k) {
+      const double* key = keys + (static_cast<size_t>(first) + static_cast<size_t>(k)) * MIX_KEY_STRIDE;
+      if (!std::isfinite(key[MIX_KEY_TIME]) || !std::isfinite(key[MIX_KEY_VALUE]) || key[MIX_KEY_TIME] < previous) {
+        return CS_EINVAL;
+      }
+      previous = key[MIX_KEY_TIME];
+    }
+  }
+  const size_t key_doubles = static_cast<size_t>(key_count) * MIX_KEY_STRIDE;
+  if (!cs::try_reserve(auto_keys_, key_doubles) || !cs::try_reserve(auto_, static_cast<size_t>(row_count))) {
+    return CS_ENOMEM;
+  }
+  // Fields that lose their curve go back to the layout's value.
+  for (const AutoField& a : auto_) {
+    const size_t at = static_cast<size_t>(a.row) * MIX_FX_STRIDE + static_cast<size_t>(a.field);
+    if (rows_[at] != base_rows_[at]) {
+      rows_[at] = base_rows_[at];
+      retune_row(a.row);
+    }
+  }
+  auto_.clear();
+  auto_keys_.assign(keys, keys + key_doubles);
+  for (int r = 0; r < row_count; ++r) {
+    const double* a = rows + static_cast<size_t>(r) * MIX_AUTO_STRIDE;
+    const int row = static_cast<int>(a[MIX_AUTO_ROW]);
+    const RowTarget& target = targets_[static_cast<size_t>(row)];
+    if (target.where == Where::kNone) continue;
+    AutoField field;
+    field.row = row;
+    field.field = static_cast<int>(a[MIX_AUTO_FIELD]);
+    field.min = a[MIX_AUTO_MIN];
+    field.max = a[MIX_AUTO_MAX];
+    field.delay = target.where == Where::kMaster  ? lane_latency_
+                  : target.where == Where::kFinal ? static_cast<long long>(lane_latency_) + master_.latency()
+                                                  : 0;
+    field.curve = Curve(auto_keys_.data() + static_cast<size_t>(a[MIX_AUTO_KEY_FIRST]) * MIX_KEY_STRIDE,
+                        static_cast<int>(a[MIX_AUTO_KEY_COUNT]));
+    auto_.push_back(field);
+  }
+  std::sort(auto_.begin(), auto_.end(), [](const AutoField& a, const AutoField& b) { return a.row < b.row; });
+  auto_pending_ = true;
+  return CS_OK;
+}
+
+void BusGraph::set_position(double frame) {
+  if (!std::isfinite(frame)) return;
+  pos_ = std::llround(frame);
+  auto_pending_ = true;
+}
+
+void BusGraph::retune_row(int row) {
+  const RowTarget& t = targets_[static_cast<size_t>(row)];
+  const double* data = rows_.data() + static_cast<size_t>(row) * MIX_FX_STRIDE;
+  switch (t.where) {
+    case Where::kLane:
+      lanes_[static_cast<size_t>(t.lane)].chain.retune_stage(t.stage, data);
+      break;
+    case Where::kDuck:
+      lanes_[static_cast<size_t>(t.lane)].duck.design(data, sample_rate_, true);
+      break;
+    case Where::kMaster:
+      master_.retune_stage(t.stage, data);
+      break;
+    case Where::kFinal:
+      final_.retune_stage(t.stage, data);
+      break;
+    case Where::kNone:
+      break;
+  }
+}
+
+void BusGraph::apply_automation() {
+  // Lane stages hear timeline frame `pos_`; the master hears the lanes' sum
+  // after their delay compensation, and the final stage the master's output
+  // (`AutoField::delay`).
+  // `auto_` is sorted by row: one redesign per row, however many of its fields moved.
+  size_t i = 0;
+  while (i < auto_.size()) {
+    const int row = auto_[i].row;
+    bool moved = false;
+    for (; i < auto_.size() && auto_[i].row == row; ++i) {
+      AutoField& a = auto_[i];
+      double v = a.curve.sample(static_cast<double>(pos_ - a.delay) / sample_rate_);
+      v = v < a.min ? a.min : (v > a.max ? a.max : v);
+      double& slot = rows_[static_cast<size_t>(row) * MIX_FX_STRIDE + static_cast<size_t>(a.field)];
+      a.value = v;
+      if (v != slot) {
+        slot = v;
+        moved = true;
+      }
+    }
+    if (moved) retune_row(row);
+  }
+  auto_pending_ = false;
 }
 
 void BusGraph::process(const float* lanes, float* out, float* taps, int frames) {
@@ -367,6 +557,10 @@ void BusGraph::run(const float* lanes, float* out, float* taps, int frames) {
   const size_t block = static_cast<size_t>(frames) * ch;
   const int lane_total = static_cast<int>(lanes_.size());
   for (int f = 0; f < frames; ++f) {
+    // Automation at control rate, on the timeline's frame grid, so any
+    // blocking (worklet quanta, export chunks) retunes on the same frames.
+    if (!auto_.empty() && (auto_pending_ || pos_ % kControlFrames == 0)) apply_automation();
+    ++pos_;
     float sum[2] = {0.f, 0.f};
     for (int l = 0; l < lane_total; ++l) {
       Lane& lane = lanes_[l];
@@ -495,6 +689,7 @@ void BusGraph::reset() {
   // The meter keeps measuring across a seek (EBU Mode: only an explicit
   // reset restarts it); it skips the graph's priming frames again.
   processed_ = 0;
+  auto_pending_ = true;
 }
 
 }  // namespace media_engine
@@ -582,6 +777,18 @@ void bus_graph_reset(BusGraphHandle* graph) {
 }
 
 void bus_graph_destroy(BusGraphHandle* graph) { delete graph; }
+
+int bus_graph_set_automation(BusGraphHandle* graph, const double* rows, int row_count, const double* keys,
+                             int key_count) {
+  if (!graph) return CS_EINVAL;
+  return graph->graph.set_automation(rows, row_count, keys, key_count);
+}
+
+int bus_graph_set_position(BusGraphHandle* graph, double frame) {
+  if (!graph || !std::isfinite(frame)) return CS_EINVAL;
+  graph->graph.set_position(frame);
+  return CS_OK;
+}
 
 LoudnessMeterHandle* loudness_meter_create(int sample_rate, int channels) {
   LoudnessMeterHandle* handle = new (std::nothrow) LoudnessMeterHandle();

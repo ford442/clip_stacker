@@ -1,0 +1,257 @@
+/* ============================================================
+   Automation (#369): ◆ toggles, lane-bus automation rows, graph editor
+   ============================================================ */
+
+.automated-field {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.kf-toggle {
+  flex: 0 0 auto;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kf-toggle.is-keyed {
+  color: var(--accent);
+  border-color: var(--border-active);
+}
+
+.kf-toggle.is-on-key {
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.kf-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.timeline-lane-auto.has-automation:not(.is-active) {
+  color: var(--accent);
+  border-color: var(--border-active);
+}
+
+/* ── Lane-bus automation row ─────────────────────────────── */
+.timeline-automation-row {
+  background: rgba(6, 8, 16, 0.6);
+}
+
+.timeline-automation-header {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 4px;
+  font-size: 0.66rem;
+}
+
+.timeline-automation-header select {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.64rem;
+  padding: 0 2px;
+}
+
+.timeline-automation-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.timeline-automation-fader {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 12px;
+  accent-color: var(--accent);
+}
+
+.timeline-automation-fader.is-recording {
+  accent-color: #ef5350;
+}
+
+.timeline-automation-empty {
+  white-space: normal;
+}
+
+.timeline-automation-track {
+  padding: 0;
+  overflow: hidden;
+}
+
+.timeline-automation-svg {
+  position: absolute;
+  inset: 0 auto auto 0;
+  touch-action: none;
+}
+
+.timeline-automation-curve {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.timeline-automation-curve.is-static {
+  stroke-dasharray: 4 4;
+  opacity: 0.55;
+}
+
+.timeline-automation-key {
+  fill: #12140c;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+.timeline-automation-key.is-dragging {
+  fill: var(--accent);
+  cursor: grabbing;
+}
+
+/* ── Graph editor ────────────────────────────────────────── */
+.bus-fx-popup.graph-editor {
+  width: min(1040px, 100%);
+}
+
+.graph-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.graph-editor-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+}
+
+.graph-editor-body {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) 1fr;
+  gap: 0.6rem;
+  min-height: 0;
+}
+
+.graph-editor-lanes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  max-height: 300px;
+  overflow-y: auto;
+  font-size: 0.74rem;
+}
+
+.graph-editor-lanes li {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.graph-editor-lane {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  border-left: 3px solid currentColor;
+  background: transparent;
+  color: var(--text);
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.graph-editor-lanes li.is-active .graph-editor-lane {
+  background: var(--accent-dim);
+}
+
+.graph-editor-plot {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(4, 6, 12, 0.9);
+  touch-action: none;
+  outline-offset: 2px;
+}
+
+.graph-editor-surface {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 760 / 300;
+}
+
+.graph-editor-grid line {
+  stroke: rgba(255, 255, 255, 0.06);
+}
+
+.graph-editor-grid text {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+.graph-editor-curve {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+
+.graph-editor-lane-g.is-active .graph-editor-curve {
+  stroke-width: 2;
+}
+
+.graph-editor-key {
+  fill: #0b0d14;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.graph-editor-key.is-selected {
+  fill: currentColor;
+}
+
+.graph-editor-handle line {
+  stroke: currentColor;
+  stroke-dasharray: 2 2;
+}
+
+.graph-editor-handle rect {
+  fill: currentColor;
+}
+
+.graph-editor-playhead {
+  stroke: #ef5350;
+  stroke-width: 1;
+}
+
+.graph-editor-box {
+  fill: rgba(201, 162, 39, 0.1);
+  stroke: var(--accent);
+  stroke-dasharray: 3 2;
+}
+
+.graph-editor-readout {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.finishing-automation select {
+  min-width: 0;
+  max-width: 100%;
+}

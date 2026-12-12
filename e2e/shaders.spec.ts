@@ -58,3 +58,35 @@ test('every assembled shader compiles without errors or warnings', async ({ page
     description: `${report.compiled.length} compiled, skipped (missing feature): ${report.skipped.join(', ') || 'none'}`,
   });
 });
+
+test('the WGSL automation curve sampler matches the TS reference', async ({ page }) => {
+  await openHarness(page);
+  const reports = await page.evaluate(async () => {
+    const probe = window.clipStacker!.test!.automationCurveParity;
+    return [await probe(369), await probe(7), await probe(2024)];
+  });
+  const report = {
+    curves: reports.reduce((n, r) => n + r.curves, 0),
+    samples: reports.reduce((n, r) => n + r.samples, 0),
+    worstRelative: Math.max(...reports.map((r) => r.worstRelative)),
+    worstBeyondInput: Math.max(...reports.map((r) => r.worstBeyondInput)),
+    exactFraction: reports.reduce((n, r) => n + r.exactFraction, 0) / reports.length,
+    worstByKind: reports.reduce<Record<string, number>>((acc, r) => {
+      for (const [kind, error] of Object.entries(r.worstByKind)) acc[kind] = Math.max(acc[kind] ?? 0, error);
+      return acc;
+    }, {}),
+  };
+  test.info().annotations.push({
+    type: 'curve parity',
+    description:
+      `${report.samples} samples on ${report.curves} curves: worst ${report.worstRelative.toExponential(2)} of the value range ` +
+      `(${report.worstBeyondInput.toExponential(2)} beyond input rounding), ` +
+      `${(report.exactFraction * 100).toFixed(1)}% bit-identical in f32; by kind ${JSON.stringify(report.worstByKind)}`,
+  });
+  // Same f32 keys and times on both sides: the gap is f32 arithmetic. On a
+  // steep bezier segment one ulp of segment position already moves the value
+  // by more than 1e-6 of the range (5.7e-6 is the worst seen), so 1e-6 is
+  // asserted beyond that, and the raw gap is bounded loosely.
+  expect(report.worstBeyondInput).toBeLessThan(1e-6);
+  expect(report.worstRelative).toBeLessThan(2e-5);
+});

@@ -12,6 +12,7 @@ import type {
   SerializedTrack,
   SyncMarker,
 } from '../types';
+import { readAutomationMap } from '../automation/curve';
 import { DEFAULT_PROJECT_TIMECODE, PROJECT_SCHEMA_VERSION } from '../types';
 import { isFinishingActive } from '../finishing/finishing';
 import { isColorManagementActive } from '../finishing/colorManagement';
@@ -21,6 +22,7 @@ import {
   normalizeBusEffects,
   normalizeLaneDuck,
   normalizeMasterBus,
+  pruneEffectAutomation,
 } from '../audio/audioBus';
 import { normalizeCaptions } from '../captions/subtitles';
 import type { ProjectSnapshot } from './snapshot';
@@ -150,6 +152,8 @@ function serializeTracks(tracks: Track[]): SerializedTrack[] {
     // Bypassed effects round-trip too, like clip inserts.
     const audioFx = normalizeBusEffects(track.audioFx);
     const duck = normalizeLaneDuck(track.duck);
+    const automation =
+      track.kind === 'text' ? undefined : pruneEffectAutomation(readAutomationMap(track.automation), audioFx);
     return {
       id: track.id,
       kind: track.kind,
@@ -163,6 +167,7 @@ function serializeTracks(tracks: Track[]): SerializedTrack[] {
       ...(track.height != null ? { height: track.height } : {}),
       ...(audioFx ? { audioFx } : {}),
       ...(duck ? { duck } : {}),
+      ...(automation ? { automation } : {}),
     };
   });
 }
@@ -255,6 +260,7 @@ function serializeTransitions(transitions: ClipTransition[]): SerializedTransiti
     type: t.type,
     duration: t.duration,
     ...(t.params ? { params: t.params } : {}),
+    ...(readAutomationMap(t.automation) ? { automation: readAutomationMap(t.automation)! } : {}),
     ...(t.customShader ? { customShader: t.customShader } : {}),
     ...(t.morphSegment
       ? {

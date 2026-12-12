@@ -6,6 +6,7 @@
 import type { Clip, ClipAutomation, ClipAutomationProp } from '../types';
 import type { Keyframe } from './keyframes';
 import { sampleKeyframes, sortKeyframes } from './keyframes';
+import { keyframeSegmentIsCurved, withKeyShape } from '../automation/curve';
 import {
   clampClipVolume,
   MAX_CLIP_VOLUME,
@@ -116,13 +117,7 @@ export function normalizeClipAutomation(
             Number.isFinite(key.value) &&
             key.t >= 0,
         )
-        .map(
-          (key): Keyframe => ({
-            t: key.t,
-            value: clampAutomationValue(prop, key.value),
-            ...(key.easing ? { easing: { ...key.easing } } : {}),
-          }),
-        ),
+        .map((key): Keyframe => withKeyShape({ t: key.t, value: clampAutomationValue(prop, key.value) }, key)),
     );
     if (cleaned.length > 0) next[prop] = cleaned;
   }
@@ -181,14 +176,18 @@ export function collectAutomationBreakpoints(
   for (let i = 0; i < track.length - 1; i++) {
     const a = track[i]!;
     const b = track[i + 1]!;
-    const easing = a.easing;
     const needsDense =
-      easing &&
-      easing.type !== 'linear' &&
+      keyframeSegmentIsCurved(a) &&
       b.t > a.t &&
       b.t >= clipElapsed &&
       a.t <= endLocal;
     if (!needsDense) continue;
+    if (a.interp === 'hold') {
+      // A step: hold the value up to just before the next key, then jump.
+      const edge = b.t - 1e-4;
+      if (edge > a.t && edge >= clipElapsed && edge <= endLocal) times.add(edge);
+      continue;
+    }
     for (let t = a.t + step; t < b.t; t += step) {
       if (t >= clipElapsed && t <= endLocal) times.add(t);
     }

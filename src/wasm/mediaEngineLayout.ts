@@ -5,7 +5,7 @@
  * stride here and in the header together.
  */
 
-import { sortKeyframes, type Keyframe } from '../timeline/keyframes';
+import { appendPackedCurve, CURVE_KEY_STRIDE, type Keyframe } from '../automation/curve';
 import {
   clipAudioEffectsActive,
   masterLimiterActive,
@@ -21,8 +21,8 @@ export const MEDIA_ENGINE_CHANNELS = 2;
 export const MIX_ENTRY_STRIDE = 12;
 /** i32 fields per source slice (`MIX_SLICE_STRIDE`). */
 export const MIX_SLICE_STRIDE = 6;
-/** f64 fields per packed keyframe (`MIX_KEY_STRIDE`). */
-export const MIX_KEY_STRIDE = 7;
+/** f64 fields per packed keyframe (`MIX_KEY_STRIDE`): the curve model's packed key. */
+export const MIX_KEY_STRIDE = CURVE_KEY_STRIDE;
 /** Source frames uploaded beyond what a chunk reads (`MIX_SOURCE_MARGIN_FRAMES`). */
 export const MIX_SOURCE_MARGIN_FRAMES = 64;
 /** `MIX_FLAG_LINEAR_RESAMPLE`: phase-1 linear interpolation (debug / fallback). */
@@ -56,8 +56,12 @@ export const MIX_METER = {
   masterGainReduction: 6,
   laneGainReduction: 7,
 } as const;
+/** f64 fields per automation row (`MIX_AUTO_STRIDE`): row, field, first key, key count, min, max. */
+export const MIX_AUTO_STRIDE = 6;
+/** Automation rows per graph (`MIX_AUTO_MAX_ROWS`). */
+export const MIX_AUTO_MAX_ROWS = 256;
 /** `MIX_FX_*` field offsets within a row. */
-const F = {
+export const MIX_FX_FIELD = {
   kind: 0,
   enabled: 1,
   freq: 2,
@@ -72,6 +76,7 @@ const F = {
   rangeDb: 11,
   key: 12,
 } as const;
+const F = MIX_FX_FIELD;
 /** `MIX_FX_KIND` codes. */
 const MIX_FX_KIND: Record<AudioEqBandType | 'compressor' | 'limiter' | 'gate' | 'deesser' | 'ducker', number> = {
   peaking: 1,
@@ -95,36 +100,12 @@ function fxRow(kind: keyof typeof MIX_FX_KIND, fields: Partial<Record<keyof type
   return row;
 }
 
-/** `MIX_EASING_*` code; anything unrecognised is a bezier, like `applyEasing`. */
-function easingCode(easing: Keyframe['easing']): number {
-  switch (easing?.type ?? 'linear') {
-    case 'linear':
-      return 0;
-    case 'bellCurveSmooth':
-      return 2;
-    case 'bellCurveSharp':
-      return 3;
-    default:
-      return 1;
-  }
-}
-
-/** Append `keys` (sorted like `sampleKeyframes`) as packed rows; returns the row count. */
+/**
+ * Append `keys` as packed rows (`MIX_KEY_STRIDE`, sorted like
+ * `sampleKeyframes`: the curve model's own packing); returns the row count.
+ */
 export function packKeyframes(out: number[], keys: Keyframe[] | undefined): number {
-  if (!keys?.length) return 0;
-  for (const key of sortKeyframes(keys)) {
-    const easing = key.easing;
-    out.push(
-      key.t,
-      key.value,
-      easingCode(easing),
-      easing?.x1 ?? 0,
-      easing?.y1 ?? 0,
-      easing?.x2 ?? 1,
-      easing?.y2 ?? 1,
-    );
-  }
-  return keys.length;
+  return appendPackedCurve(out, keys);
 }
 
 /**
@@ -167,18 +148,34 @@ export function packTruePeakLimiterRow(ceilingDb: number): number[] {
 }
 
 /**
+ * Where each packed bus row came from: `effectId` for a dynamics effect,
+ * `effectId#band` for an EQ band (its index in `bands`), as the row's index
+ * relative to the chain's first row. Automation finds its row here.
+ */
+export type BusRowMap = Map<string, number>;
+
+export function busRowKey(effectId: string, band?: number): string {
+  return band === undefined ? effectId : `${effectId}#${band}`;
+}
+
+/**
  * A bus chain as `MIX_FX_STRIDE` rows, in order: one row per enabled EQ band,
  * then one per dynamics effect. Bypassed effects (and bands) are left out.
+ * `rowMap`, when given, records each row's source (`busRowKey`).
  */
-export function packBusEffectRows(fx: BusEffect[] | undefined): number[] {
+export function packBusEffectRows(fx: BusEffect[] | undefined, rowMap?: BusRowMap): number[] {
   const rows: number[] = [];
+  const note = (key: string) => rowMap?.set(key, rows.length / MIX_FX_STRIDE);
   for (const effect of fx ?? []) {
     if (!busEffectActive(effect)) continue;
+    if (effect.kind !== 'eq') note(busRowKey(effect.id));
     switch (effect.kind) {
       case 'eq':
-        for (const band of effect.bands) {
-          if (band.enabled) rows.push(...fxRow(band.type, { freq: band.frequency, gainDb: band.gainDb, q: band.q }));
-        }
+        effect.bands.forEach((band, i) => {
+          if (!band.enabled) return;
+          note(busRowKey(effect.id, i));
+          rows.push(...fxRow(band.type, { freq: band.frequency, gainDb: band.gainDb, q: band.q }));
+        });
         break;
       case 'compressor':
         rows.push(

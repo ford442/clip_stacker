@@ -8,6 +8,8 @@ import {
 } from '../store';
 import type { DropEditMode, TimelineEditTool } from '../timeline/editModes';
 import { PreviewRenderControls } from './PreviewRenderControls';
+import { GraphEditorSlot } from './automation/AutomationSlots';
+import { automationViewActions } from '../store/automationViewStore';
 
 /**
  * Edit-mode tool cluster for the timeline chrome (#168 follow-up).
@@ -104,7 +106,17 @@ function TimelineToolsImpl() {
         >
           <ToolLabel label="Link" shortcut="⇆" />
         </button>
+        <button
+          type="button"
+          className="timeline-tool-btn"
+          title="Automation graph editor: every keyed lane, with box select, tangents and snapping"
+          aria-label="Graph"
+          onClick={() => automationViewActions.openGraph()}
+        >
+          <ToolLabel label="Graph" shortcut="⌗" />
+        </button>
       </div>
+      <GraphEditorSlot />
       <PreviewRenderControls />
     </div>
   );

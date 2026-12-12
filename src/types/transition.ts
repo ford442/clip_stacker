@@ -27,6 +27,12 @@ export interface ClipTransition {
   duration: number;
   /** Per-transition shader uniforms (keys match registry param defs). */
   params?: Record<string, number> | undefined;
+  /**
+   * `transition.custom0` … `custom3` keyed over the transition's progress
+   * (t = 0 … 1); evaluated in the shader from a packed curve, so a slot's
+   * curve replaces its constant param.
+   */
+  automation?: import('../automation/curve').AutomationMap | undefined;
   /** WGSL expression for `type: 'custom'` — substituted into the transition shader template. */
   customShader?: string | undefined;
   /** Populated for `type: 'morph'` after RIFE generates the in-between segment. */
@@ -38,6 +44,7 @@ export interface SerializedTransition {
   type: TransitionType;
   duration: number;
   params?: Record<string, number>;
+  automation?: import('../automation/curve').AutomationMap;
   customShader?: string;
   morphSegment?: SerializedMorphSegment;
 }

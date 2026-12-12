@@ -9,6 +9,8 @@ export default defineConfig({
     environment: 'happy-dom',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'],
     exclude: ['node_modules', 'dist', '.idea', '.git', '.cache'],
+    // Timing tests (`automation/curve.test.ts`) give coverage instrumentation headroom.
+    env: { CS_COVERAGE: process.argv.includes('--coverage') ? '1' : '0' },
     // Emscripten glue uses `new URL(..., import.meta.url)`; Vite must not rewrite it.
     server: {
       deps: {
@@ -26,6 +28,7 @@ export default defineConfig({
       // unit-testable halves cover; the WebCodecs / WebGPU glue in them, and
       // webgpu / components / ffmpeg, are left to the e2e harness.
       thresholds: {
+        'src/automation/**': { lines: 90, statements: 88, functions: 90, branches: 80 },
         'src/timeline/**': { lines: 89, statements: 85, functions: 90, branches: 74 },
         'src/finishing/**': { lines: 93, statements: 91, functions: 94, branches: 76 },
         'src/captions/**': { lines: 81, statements: 76, functions: 87, branches: 75 },

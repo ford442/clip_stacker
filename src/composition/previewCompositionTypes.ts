@@ -16,6 +16,7 @@ import type {
   TextOverlayStyle,
 } from '../types';
 import type { Affine2x3 } from './clipTransform';
+import type { AutomationMap } from '../automation/curve';
 import type { LayerKeyUniforms } from './overlayKey';
 
 export interface PreviewPipRect {
@@ -39,6 +40,8 @@ export interface PreviewTransitionCrossfade {
   role: 'outgoing' | 'incoming';
   /** Per-transition shader uniforms from the clip transition config. */
   params?: Record<string, number>;
+  /** `ClipTransition.automation`: `custom0` … `custom3` over progress. */
+  automation?: AutomationMap;
 }
 
 export interface PreviewClipLayer {

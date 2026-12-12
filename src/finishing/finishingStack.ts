@@ -31,7 +31,8 @@ import {
 } from './finishing';
 import { clamp01 } from '../utils/math';
 
-export type FinishingPassKey = keyof FinishingSettings;
+export type { FinishingPassKey } from './finishing';
+import type { FinishingPassKey } from './finishing';
 
 export interface FinishingStackPass {
   key: FinishingPassKey;

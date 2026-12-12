@@ -23,6 +23,7 @@ import {
   createBusFxNode,
   isAudioFxPreviewEnabled,
   type BusFxNode,
+  type BusTransport,
 } from '../wasm/audioFx';
 
 export class PreviewBusRouting {
@@ -34,6 +35,7 @@ export class PreviewBusRouting {
   private sampleRate = 48000;
   private generation = 0;
   private meter = false;
+  private transport: BusTransport | null = null;
 
   /** Look-ahead delay of the running graph (s); the playhead subtracts it. */
   get latencySec(): number {
@@ -123,6 +125,7 @@ export class PreviewBusRouting {
     node.node.connect(master);
     this.node = node;
     this.laneKey = key;
+    if (this.transport) node.setTransport(this.transport);
     audioFxStore.getState().setMeters(null, plan.laneTrackIds);
     return true;
   }
@@ -131,6 +134,18 @@ export class PreviewBusRouting {
   destination(trackId: string | undefined, master: AudioNode): AudioNode {
     if (!this.node) return master;
     return (trackId !== undefined ? this.laneInputs.get(trackId) : undefined) ?? this.direct ?? master;
+  }
+
+  /**
+   * Timeline time `timelineTime` enters the graph at context time
+   * `contextTime` (seconds): the automation clock. Kept for graphs built later.
+   */
+  setTransport(timelineTime: number, contextTime: number, sampleRate: number): void {
+    this.transport = {
+      timelineFrame: Math.round(timelineTime * sampleRate),
+      contextFrame: Math.round(contextTime * sampleRate),
+    };
+    this.node?.setTransport(this.transport);
   }
 
   /** Clear filter / envelope / delay state (play start, seek). */

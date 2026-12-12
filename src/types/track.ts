@@ -33,6 +33,12 @@ export interface Track {
    * step (audio lanes only) — see `LaneDuck`.
    */
   duck?: import('../audio/audioBus').LaneDuck;
+  /**
+   * Keyframed bus parameters (`bus.*` registry ids with the effect id,
+   * `automationKey`), output seconds; the media engine samples them at
+   * control rate in preview and export alike.
+   */
+  automation?: import('../automation/curve').AutomationMap;
 }
 
 export interface SerializedTrack {
@@ -45,4 +51,5 @@ export interface SerializedTrack {
   height?: number;
   audioFx?: import('../audio/audioBus').BusEffect[];
   duck?: import('../audio/audioBus').LaneDuck;
+  automation?: import('../automation/curve').AutomationMap;
 }

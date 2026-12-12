@@ -1,4 +1,5 @@
 import { DEFAULT_FINISHING, type FinishingSettings } from '../finishing/finishing';
+import { resolveFinishingAt } from '../finishing/finishingAutomation';
 import {
   isColorManagementActive,
   type ColorManagementSettings,
@@ -147,6 +148,7 @@ export class WorkerTimelineRenderer {
             toUvOffset: [toLetterbox.uvOffset[0], toLetterbox.uvOffset[1]],
             destRect: { x: 0, y: 0, w: 1, h: 1 },
             custom: layer.crossfade.params,
+            automation: layer.crossfade.automation,
             ...transitionWarpParams(layer, nextLayer),
             clear: isFirstLayer,
           };
@@ -220,7 +222,7 @@ export class WorkerTimelineRenderer {
     if (!isCancelled?.() && (finishing || isColorManagementActive(colorManagement))) {
       const seed =
         frameIndex ?? grainFrameSeedFromTime(plan.globalTime);
-      this.engine.applyFinishing(finishing ?? DEFAULT_FINISHING, {
+      this.engine.applyFinishing(finishing ? resolveFinishingAt(finishing, plan.globalTime) : DEFAULT_FINISHING, {
         frameIndex: seed,
         colorManagement,
       });

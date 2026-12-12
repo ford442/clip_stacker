@@ -18,6 +18,7 @@ import {
   type BusEffectKind,
 } from '../../audio/audioBus';
 import { FxNumberField } from './FxNumberField';
+import { AutomatedFxField } from './AutomatedFxField';
 
 /**
  * Edit an ordered bus insert chain (a lane's or the master's): add, reorder,
@@ -155,12 +156,12 @@ function EffectFields({ effect, disabled, onChange }: EffectFieldsProps) {
       const set = (patch: Partial<typeof effect>) => onChange({ ...effect, ...patch }, true);
       return (
         <div className="inspector-fx-row">
-          <FxNumberField label="Threshold (dB)" value={effect.thresholdDb} {...COMPRESSOR_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
-          <FxNumberField label="Ratio (:1)" value={effect.ratio} {...COMPRESSOR_LIMITS.ratio} step={0.5} disabled={disabled} onCommit={(ratio) => set({ ratio })} />
-          <FxNumberField label="Knee (dB)" value={effect.kneeDb} {...COMPRESSOR_LIMITS.kneeDb} step={0.5} disabled={disabled} onCommit={(kneeDb) => set({ kneeDb })} />
-          <FxNumberField label="Attack (ms)" value={effect.attack} {...COMPRESSOR_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} onCommit={(attack) => set({ attack })} />
-          <FxNumberField label="Release (ms)" value={effect.release} {...COMPRESSOR_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
-          <FxNumberField label="Make-up (dB)" value={effect.makeupDb} {...COMPRESSOR_LIMITS.makeupDb} step={0.5} disabled={disabled} onCommit={(makeupDb) => set({ makeupDb })} />
+          <AutomatedFxField tail="compressor.thresholdDb" effectId={effect.id} label="Threshold (dB)" value={effect.thresholdDb} {...COMPRESSOR_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
+          <AutomatedFxField tail="compressor.ratio" effectId={effect.id} label="Ratio (:1)" value={effect.ratio} {...COMPRESSOR_LIMITS.ratio} step={0.5} disabled={disabled} onCommit={(ratio) => set({ ratio })} />
+          <AutomatedFxField tail="compressor.kneeDb" effectId={effect.id} label="Knee (dB)" value={effect.kneeDb} {...COMPRESSOR_LIMITS.kneeDb} step={0.5} disabled={disabled} onCommit={(kneeDb) => set({ kneeDb })} />
+          <AutomatedFxField tail="compressor.attack" effectId={effect.id} label="Attack (ms)" value={effect.attack} {...COMPRESSOR_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} onCommit={(attack) => set({ attack })} />
+          <AutomatedFxField tail="compressor.release" effectId={effect.id} label="Release (ms)" value={effect.release} {...COMPRESSOR_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
+          <AutomatedFxField tail="compressor.makeupDb" effectId={effect.id} label="Make-up (dB)" value={effect.makeupDb} {...COMPRESSOR_LIMITS.makeupDb} step={0.5} disabled={disabled} onCommit={(makeupDb) => set({ makeupDb })} />
         </div>
       );
     }
@@ -168,11 +169,11 @@ function EffectFields({ effect, disabled, onChange }: EffectFieldsProps) {
       const set = (patch: Partial<typeof effect>) => onChange({ ...effect, ...patch }, true);
       return (
         <div className="inspector-fx-row">
-          <FxNumberField label="Threshold (dB)" value={effect.thresholdDb} {...GATE_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
-          <FxNumberField label="Range (dB)" value={effect.rangeDb} {...GATE_LIMITS.rangeDb} step={1} disabled={disabled} title="Attenuation while the gate is closed." onCommit={(rangeDb) => set({ rangeDb })} />
-          <FxNumberField label="Attack (ms)" value={effect.attack} {...GATE_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} onCommit={(attack) => set({ attack })} />
-          <FxNumberField label="Hold (ms)" value={effect.hold} {...GATE_LIMITS.hold} step={0.001} scale={1000} disabled={disabled} onCommit={(hold) => set({ hold })} />
-          <FxNumberField label="Release (ms)" value={effect.release} {...GATE_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
+          <AutomatedFxField tail="gate.thresholdDb" effectId={effect.id} label="Threshold (dB)" value={effect.thresholdDb} {...GATE_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
+          <AutomatedFxField tail="gate.rangeDb" effectId={effect.id} label="Range (dB)" value={effect.rangeDb} {...GATE_LIMITS.rangeDb} step={1} disabled={disabled} title="Attenuation while the gate is closed." onCommit={(rangeDb) => set({ rangeDb })} />
+          <AutomatedFxField tail="gate.attack" effectId={effect.id} label="Attack (ms)" value={effect.attack} {...GATE_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} onCommit={(attack) => set({ attack })} />
+          <AutomatedFxField tail="gate.hold" effectId={effect.id} label="Hold (ms)" value={effect.hold} {...GATE_LIMITS.hold} step={0.001} scale={1000} disabled={disabled} onCommit={(hold) => set({ hold })} />
+          <AutomatedFxField tail="gate.release" effectId={effect.id} label="Release (ms)" value={effect.release} {...GATE_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
         </div>
       );
     }
@@ -180,10 +181,10 @@ function EffectFields({ effect, disabled, onChange }: EffectFieldsProps) {
       const set = (patch: Partial<typeof effect>) => onChange({ ...effect, ...patch }, true);
       return (
         <div className="inspector-fx-row">
-          <FxNumberField label="Frequency (Hz)" value={effect.frequency} {...DEESSER_LIMITS.frequency} step={100} disabled={disabled} title="Sibilance above this is detected and shelved down." onCommit={(frequency) => set({ frequency })} />
-          <FxNumberField label="Threshold (dB)" value={effect.thresholdDb} {...DEESSER_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
-          <FxNumberField label="Ratio (:1)" value={effect.ratio} {...DEESSER_LIMITS.ratio} step={0.5} disabled={disabled} onCommit={(ratio) => set({ ratio })} />
-          <FxNumberField label="Range (dB)" value={effect.rangeDb} {...DEESSER_LIMITS.rangeDb} step={0.5} disabled={disabled} title="The most the shelf cuts." onCommit={(rangeDb) => set({ rangeDb })} />
+          <AutomatedFxField tail="deesser.frequency" effectId={effect.id} label="Frequency (Hz)" value={effect.frequency} {...DEESSER_LIMITS.frequency} step={100} disabled={disabled} title="Sibilance above this is detected and shelved down." onCommit={(frequency) => set({ frequency })} />
+          <AutomatedFxField tail="deesser.thresholdDb" effectId={effect.id} label="Threshold (dB)" value={effect.thresholdDb} {...DEESSER_LIMITS.thresholdDb} step={0.5} disabled={disabled} onCommit={(thresholdDb) => set({ thresholdDb })} />
+          <AutomatedFxField tail="deesser.ratio" effectId={effect.id} label="Ratio (:1)" value={effect.ratio} {...DEESSER_LIMITS.ratio} step={0.5} disabled={disabled} onCommit={(ratio) => set({ ratio })} />
+          <AutomatedFxField tail="deesser.rangeDb" effectId={effect.id} label="Range (dB)" value={effect.rangeDb} {...DEESSER_LIMITS.rangeDb} step={0.5} disabled={disabled} title="The most the shelf cuts." onCommit={(rangeDb) => set({ rangeDb })} />
         </div>
       );
     }
@@ -191,9 +192,9 @@ function EffectFields({ effect, disabled, onChange }: EffectFieldsProps) {
       const set = (patch: Partial<typeof effect>) => onChange({ ...effect, ...patch }, true);
       return (
         <div className="inspector-fx-row">
-          <FxNumberField label="Ceiling (dBTP)" value={effect.ceilingDb} {...LIMITER_LIMITS.ceilingDb} step={0.1} disabled={disabled} title="True peak: neither samples nor the peaks between them exceed it." onCommit={(ceilingDb) => set({ ceilingDb })} />
+          <AutomatedFxField tail="limiter.ceilingDb" effectId={effect.id} label="Ceiling (dBTP)" value={effect.ceilingDb} {...LIMITER_LIMITS.ceilingDb} step={0.1} disabled={disabled} title="True peak: neither samples nor the peaks between them exceed it." onCommit={(ceilingDb) => set({ ceilingDb })} />
           <FxNumberField label="Look-ahead (ms)" value={effect.lookahead} {...LIMITER_LIMITS.lookahead} step={0.0005} scale={1000} disabled={disabled} title="Adds this much delay; every lane is compensated." onCommit={(lookahead) => set({ lookahead })} />
-          <FxNumberField label="Release (ms)" value={effect.release} {...LIMITER_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
+          <AutomatedFxField tail="limiter.release" effectId={effect.id} label="Release (ms)" value={effect.release} {...LIMITER_LIMITS.release} step={0.001} scale={1000} disabled={disabled} onCommit={(release) => set({ release })} />
         </div>
       );
     }
@@ -250,10 +251,10 @@ function EqFields({ effect, disabled, onChange }: EffectFieldsProps<Extract<BusE
             </button>
           </div>
           <div className="inspector-fx-row">
-            <FxNumberField label="Freq (Hz)" value={band.frequency} {...EQ_LIMITS.frequency} step={1} disabled={disabled} onCommit={(frequency) => update(index, { frequency })} />
-            <FxNumberField label="Q" value={band.q} {...EQ_LIMITS.q} step={0.05} disabled={disabled} onCommit={(q) => update(index, { q })} />
+            <AutomatedFxField tail={`eq.${index}.frequency`} effectId={effect.id} label="Freq (Hz)" value={band.frequency} {...EQ_LIMITS.frequency} step={1} disabled={disabled} onCommit={(frequency) => update(index, { frequency })} />
+            <AutomatedFxField tail={`eq.${index}.q`} effectId={effect.id} label="Q" value={band.q} {...EQ_LIMITS.q} step={0.05} disabled={disabled} onCommit={(q) => update(index, { q })} />
             {band.type !== 'highPass' && band.type !== 'lowPass' && (
-              <FxNumberField label="Gain (dB)" value={band.gainDb} {...EQ_LIMITS.gainDb} step={0.5} disabled={disabled} onCommit={(gainDb) => update(index, { gainDb })} />
+              <AutomatedFxField tail={`eq.${index}.gainDb`} effectId={effect.id} label="Gain (dB)" value={band.gainDb} {...EQ_LIMITS.gainDb} step={0.5} disabled={disabled} onCommit={(gainDb) => update(index, { gainDb })} />
             )}
           </div>
         </div>

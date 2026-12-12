@@ -48,8 +48,21 @@ const choice = (values: readonly string[], description: string, required = false
 const KEYFRAME: FieldSchema = {
   type: 'object',
   fields: {
-    t: { schema: { type: 'number', minimum: 0 }, required: true, description: 'Clip-local time, seconds.' },
-    value: { schema: { type: 'number' }, required: true, description: 'Value at `t`.' },
+    t: {
+      schema: { type: 'number' },
+      required: true,
+      description: 'Time on the parameter\'s clock: clip-local seconds (clip.*), output seconds (text, bus, master, finishing) or transition progress 0–1.',
+    },
+    value: { schema: { type: 'number' }, required: true, description: 'Value at `t` (clamped to the parameter\'s range).' },
+    interp: {
+      schema: { type: 'string', enum: ['hold', 'linear', 'bezier'] },
+      description: 'Segment to the next key: hold, linear or bezier (omitted = the legacy `easing`, linear by default).',
+    },
+    easing: { schema: { type: 'object' }, description: 'Legacy easing `{ type, x1, y1, x2, y2 }` (used when `interp` is omitted).' },
+    inT: { schema: { type: 'number', maximum: 0 }, description: 'Bezier in handle: time offset (≤ 0).' },
+    inV: { schema: { type: 'number' }, description: 'Bezier in handle: value offset.' },
+    outT: { schema: { type: 'number', minimum: 0 }, description: 'Bezier out handle: time offset (≥ 0).' },
+    outV: { schema: { type: 'number' }, description: 'Bezier out handle: value offset.' },
   },
 };
 
@@ -161,11 +174,19 @@ export const PROJECT_OPS: Readonly<Record<string, OpSpec>> = {
     },
   },
   setKeyframes: {
-    description: 'Replace one keyframe lane of a clip (layout, picture transform, or volume / pan / speed automation). An empty list clears it.',
+    description:
+      'Replace one keyframe lane (an empty list clears it): a clip lane by `prop`, or any automatable parameter by its ' +
+      'registry `param` id (`clip.opacity`, `text.x`, `bus.eq.0.gainDb`, `master.limiter.ceilingDb`, `finishing.bloom.amount`, ' +
+      '`transition.custom0`; see automation/params.ts) with the target that holds it.',
     fields: {
-      clipId: str('Clip id.', true),
-      prop: choice(KEYFRAME_PROPS, 'Which lane.', true),
-      keyframes: { schema: { type: 'array', items: KEYFRAME }, required: true, description: '`[{ t, value }]`, clip-local seconds.' },
+      param: str('Registry parameter id (instead of `prop`).'),
+      prop: choice(KEYFRAME_PROPS, 'Clip lane (the same as `param: "clip.<prop>"`).'),
+      clipId: str('Clip id (`clip.*`).'),
+      overlayId: str('Title id (`text.*`).'),
+      trackId: str('Lane id (`bus.*`).'),
+      effectId: str('Bus effect id (`bus.*` / `master.*`, except the duck).'),
+      afterClipIndex: { schema: { type: 'integer', minimum: 1 }, description: 'Transition into this main-lane clip (`transition.*`).' },
+      keyframes: { schema: { type: 'array', items: KEYFRAME }, required: true, description: '`[{ t, value, interp?, … }]` on the parameter\'s clock.' },
     },
   },
   addTrack: {

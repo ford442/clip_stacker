@@ -18,6 +18,7 @@
  * the frames before it, so with it on nothing is cached.
  */
 
+import { finishingAutomationValues, finishingHasAutomation } from '../finishing/finishingAutomation';
 import type { Clip } from '../types';
 import type { PreviewCompositionPlan } from '../composition/previewCompositionTypes';
 import { isGrainActive, type FinishingSettings } from '../finishing/finishing';
@@ -161,6 +162,9 @@ export function previewFrameKey(input: PreviewFrameKeyInput): string | null {
     mediaKey: input.mediaKey,
     settingsHash,
     grainSeed: isGrainActive(input.finishing?.grain) ? grainFrameSeedFromTime(plan.globalTime) : null,
+    ...(finishingHasAutomation(input.finishing)
+      ? { automation: (time: number) => finishingAutomationValues(input.finishing, time) }
+      : {}),
   }).key;
 }
 

@@ -31,6 +31,7 @@
 import {
   DEFAULT_FINISHING,
   normalizeFinishingSettings,
+  type FinishingPassKey,
   type FinishingSettings,
 } from './finishing';
 import { parseCubeLut } from './lut';
@@ -176,7 +177,7 @@ export function validateFinishingObject(value: unknown, path = 'finishing'): Pre
     return { ok: false, errors: [`${path} must be an object of finishing passes.`] };
   }
   for (const [key, pass] of Object.entries(value)) {
-    const spec = FINISHING_PASS_SPECS[key as keyof FinishingSettings];
+    const spec = FINISHING_PASS_SPECS[key as FinishingPassKey];
     if (!spec) {
       errors.push(`${path}.${key} is not a finishing pass (allowed: ${FINISHING_PASS_KEYS.join(', ')}).`);
       continue;
@@ -296,13 +297,23 @@ export function resolvePresetFinishing(
   preset: Pick<FinishingPresetDocument, 'apply' | 'finishing'>,
   current: FinishingSettings,
 ): FinishingSettings {
+  // A preset is a look, not a timeline: the current keyframes stay (and a
+  // document cannot carry any — `automation` is not a pass).
+  const { automation: _ignored, ...look } = preset.finishing as Partial<FinishingSettings>;
+  const keep = current.automation ? { automation: current.automation } : {};
   if (preset.apply === 'merge') {
-    return normalizeFinishingSettings(deepMerge(current, preset.finishing) as Partial<FinishingSettings>);
+    const { automation: _current, ...base } = current;
+    return normalizeFinishingSettings({ ...(deepMerge(base, look) as Partial<FinishingSettings>), ...keep });
   }
-  return normalizeFinishingSettings(preset.finishing as Partial<FinishingSettings>);
+  return normalizeFinishingSettings({ ...look, ...keep });
 }
 
-/** A preset document capturing `finishing` exactly (every pass, normalized). */
+function withoutAutomation(settings: FinishingSettings): FinishingSettings {
+  const { automation: _automation, ...passes } = settings;
+  return passes;
+}
+
+/** A preset document capturing `finishing`'s passes exactly (every pass, normalized; no keyframes). */
 export function presetDocumentFromFinishing(
   name: string,
   finishing: FinishingSettings,
@@ -314,7 +325,7 @@ export function presetDocumentFromFinishing(
     name: name.trim().slice(0, FINISHING_PRESET_NAME_MAX) || 'Untitled preset',
     ...(description?.trim() ? { description: description.trim() } : {}),
     apply: 'replace',
-    finishing: structuredClone(normalizeFinishingSettings(finishing)),
+    finishing: structuredClone(withoutAutomation(normalizeFinishingSettings(finishing))),
   };
 }
 
