@@ -59,6 +59,19 @@ the finishing preset path. So a **locked lane refuses** a script the way it
 refuses a drag — as `refused: { index, op, message }`, with nothing changed.
 `setExportSettings` and `setTimecode` are settings, not undo steps.
 
+`setKeyframes` addresses any automatable parameter by its registry id
+(`param`: `clip.opacity`, `text.x`, `bus.eq.0.gainDb`, `bus.duck.depthDb`,
+`master.limiter.ceilingDb`, `finishing.bloom.amount`, `transition.custom0`;
+the list is `src/automation/params.ts`) plus the field that names its holder:
+`clipId`, `overlayId`, `trackId` (with `effectId` for a bus effect),
+`effectId` alone for the master bus, `afterClipIndex` for a transition. The
+old `prop` + `clipId` form still works. Keys are `{ t, value }` on the
+parameter's clock (output seconds, clip-local seconds, or 0–1 transition
+progress) and may carry `interp` (`hold` / `linear` / `bezier`) and value-space
+handles; values are clamped to the parameter's range. An empty list clears the
+lane. `setTrackAudioFx` / `setMasterBus` drop the curves of effects they
+remove. See `docs/automation.md`.
+
 The spec, the schema file and the validator come from one declarative table
 (`src/actions/projectOps/spec.ts`). After changing an op, regenerate:
 

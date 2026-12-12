@@ -1,5 +1,6 @@
 #include "audio_mix.h"
 #include "bus.h"
+#include "curve.h"
 #include "cs_alloc.h"
 #include "cs_math.h"
 #include "effects.h"
@@ -15,7 +16,8 @@ namespace {
 using media_engine::SourceSlice;
 using cs::kPi;
 
-// TS twin of fade_gain / Curve / Panner: applyGainEnvelope / applyPanEnvelope in src/audio/gainEnvelope.ts.
+// TS twin of fade_gain / Panner: applyGainEnvelope / applyPanEnvelope in src/audio/gainEnvelope.ts
+// (curves: curve.h / src/automation/curve.ts).
 double fade_gain(double local_time, double duration, double fade_in, double fade_out) {
   double gain = 1.0;
   if (fade_in > 0.0 && local_time < fade_in) {
@@ -29,69 +31,7 @@ double fade_gain(double local_time, double duration, double fade_in, double fade
   return gain;
 }
 
-// Same Newton solve (and operation order) as `cubicBezier` in keyframes.ts.
-double cubic_bezier(double u, double x1, double y1, double x2, double y2) {
-  const double target_x = std::max(0.0, std::min(1.0, u));
-  if (target_x <= 0.0) return 0.0;
-  if (target_x >= 1.0) return 1.0;
-
-  double t = target_x;
-  for (int i = 0; i < 8; ++i) {
-    const double x = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t - target_x;
-    const double dx = 3 * (1 - t) * (1 - t) * x1 + 6 * (1 - t) * t * (x2 - x1) + 3 * t * t * (1 - x2);
-    if (std::fabs(dx) < 1e-6) break;
-    t -= x / dx;
-    t = std::max(0.0, std::min(1.0, t));
-  }
-  return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
-}
-
-double apply_easing(double u, const double* key) {
-  const double clamped = std::max(0.0, std::min(1.0, u));
-  // Compared as doubles: an unknown (even NaN) code falls through to bezier,
-  // like `applyEasing`, with no float -> int conversion.
-  const double easing = key[MIX_KEY_EASING];
-  if (easing == MIX_EASING_LINEAR) return clamped;
-  if (easing == MIX_EASING_BELL_SMOOTH) return std::sin(clamped * kPi);
-  if (easing == MIX_EASING_BELL_SHARP) {
-    const double fold = clamped < 0.5 ? 2 * clamped : 2 * (1 - clamped);
-    return fold == 0.0 ? 0.0 : std::pow(2.0, 10 * fold - 10);
-  }
-  return cubic_bezier(clamped, key[MIX_KEY_X1], key[MIX_KEY_Y1], key[MIX_KEY_X2], key[MIX_KEY_Y2]);
-}
-
-/**
- * `sampleKeyframes` over a sorted packed curve. The segment cursor only moves
- * forward, so callers must sample with non-decreasing `t`.
- */
-class Curve {
- public:
-  Curve(const double* keys, int count) : keys_(keys), count_(count) {}
-
-  bool empty() const { return count_ == 0; }
-
-  double sample(double t) {
-    if (count_ == 1 || t <= key(0)[MIX_KEY_TIME]) return key(0)[MIX_KEY_VALUE];
-    while (seg_ < count_ - 2 && t > key(seg_ + 1)[MIX_KEY_TIME]) ++seg_;
-    const double* a = key(seg_);
-    const double* b = key(seg_ + 1);
-    if (t <= b[MIX_KEY_TIME]) {
-      const double span = b[MIX_KEY_TIME] - a[MIX_KEY_TIME];
-      if (span <= 0.0) return b[MIX_KEY_VALUE];
-      const double raw_u = (t - a[MIX_KEY_TIME]) / span;
-      return a[MIX_KEY_VALUE] + (b[MIX_KEY_VALUE] - a[MIX_KEY_VALUE]) * apply_easing(raw_u, a);
-    }
-    // Past the last keyframe: hold the last segment's eased end value.
-    return a[MIX_KEY_VALUE] + (b[MIX_KEY_VALUE] - a[MIX_KEY_VALUE]) * apply_easing(1.0, a);
-  }
-
- private:
-  const double* key(int i) const { return keys_ + i * MIX_KEY_STRIDE; }
-
-  const double* keys_;
-  int count_;
-  int seg_ = 0;
-};
+using media_engine::Curve;
 
 /**
  * `StereoPannerNode` equal-power law (Web Audio spec §1.31.1), so WASM premix
@@ -651,6 +591,20 @@ int mix_bus_session_range(
 int mix_fx_session_meters(MixFxSession* session, double* out, int capacity) {
   if (!session) return CS_EINVAL;
   return session->graph ? session->graph->meters(out, capacity) : 0;
+}
+
+int mix_bus_session_set_automation(MixFxSession* session, const double* rows, int row_count, const double* keys,
+                                   int key_count) {
+  if (!session) return CS_EINVAL;
+  // A session without a graph has no stage to automate (it processes nothing).
+  return session->graph ? session->graph->set_automation(rows, row_count, keys, key_count) : CS_OK;
+}
+
+int automation_curve_sample(const double* keys, int key_count, const double* times, int n, double* out) {
+  if (key_count < 1 || n < 0 || !keys || (n > 0 && (!times || !out))) return CS_EINVAL;
+  media_engine::Curve curve(keys, key_count);
+  for (int i = 0; i < n; ++i) out[i] = curve.sample(times[i]);
+  return CS_OK;
 }
 
 struct MixInsertChain {

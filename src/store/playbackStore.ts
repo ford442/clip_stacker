@@ -9,6 +9,9 @@ interface PlaybackState {
   /** True while the user drags the playhead on the timeline ruler; playback yields to it. */
   scrubbing: boolean;
   setScrubbing: (scrubbing: boolean) => void;
+  /** True while the preview plays (automation recording passes follow it). */
+  playing: boolean;
+  setPlaying: (playing: boolean) => void;
 }
 
 function playheadTimesEqual(a: number | null, b: number | null): boolean {
@@ -29,6 +32,8 @@ export const playbackStore = createStore<PlaybackState>()((set) => ({
   scrubbing: false,
   setScrubbing: (scrubbing) =>
     set((state) => (state.scrubbing === scrubbing ? state : { scrubbing })),
+  playing: false,
+  setPlaying: (playing) => set((state) => (state.playing === playing ? state : { playing })),
 }));
 
 export const setPlayheadTime = (t: number | null) =>
@@ -36,5 +41,5 @@ export const setPlayheadTime = (t: number | null) =>
 
 /** Test helper — resets playhead without going through equality guards. */
 export function __resetPlaybackStoreForTests(): void {
-  playbackStore.setState({ playheadTime: null, scrubbing: false });
+  playbackStore.setState({ playheadTime: null, scrubbing: false, playing: false });
 }

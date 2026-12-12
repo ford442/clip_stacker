@@ -120,8 +120,16 @@ export function createFakeGpu(): FakeGpu {
     pushErrorScope: () => undefined,
     popErrorScope: async () => null,
     queue: partialStub<GPUQueue>({
-      writeBuffer: (_buffer: GPUBuffer, _offset: number, data: GPUAllowSharedBufferSource) => {
-        gpu.writtenUniforms.push(Float32Array.from(data as Float32Array));
+      writeBuffer: (
+        _buffer: GPUBuffer,
+        _offset: number,
+        data: GPUAllowSharedBufferSource,
+        dataOffset = 0,
+        size?: number,
+      ) => {
+        // The range uploaded (elements, as for a typed array).
+        const values = data as Float32Array;
+        gpu.writtenUniforms.push(values.slice(dataOffset, size === undefined ? undefined : dataOffset + size));
       },
       writeTexture: () => undefined,
       copyExternalImageToTexture: () => {

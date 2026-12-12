@@ -6,7 +6,7 @@
  * `finishingPresets.test.ts` fails otherwise.
  */
 
-import type { FinishingSettings } from './finishing';
+import type { FinishingPassKey } from './finishing';
 import { BUNDLED_LUT_PRESETS, COLOR_LUT_NONE } from './lut';
 import { NOISE_REDUCTION_MAX_RADIUS } from './noiseReduction';
 import { SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN } from './sharpen';
@@ -85,7 +85,7 @@ const SECONDARY_GRADE = obj(
 );
 
 /** Every pass of `FinishingSettings`, in chain order. */
-export const FINISHING_PASS_SPECS: Record<keyof FinishingSettings, FieldSpec> = {
+export const FINISHING_PASS_SPECS: Record<FinishingPassKey, FieldSpec> = {
   noiseReduction: obj(
     {
       enabled: ENABLED,
@@ -248,4 +248,4 @@ export const FINISHING_PASS_SPECS: Record<keyof FinishingSettings, FieldSpec> = 
   ),
 };
 
-export const FINISHING_PASS_KEYS = Object.keys(FINISHING_PASS_SPECS) as (keyof FinishingSettings)[];
+export const FINISHING_PASS_KEYS = Object.keys(FINISHING_PASS_SPECS) as FinishingPassKey[];

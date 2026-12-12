@@ -24,6 +24,7 @@ import { TRANSITION_REGISTRY } from './transitions/registry';
 import { buildTransitionShader } from './transitions/shaderTemplate';
 import { YUV_PACK_SHADER } from './yuvPackPass';
 import { FRAME_BLIT_SHADER } from './previewFrameCache';
+import { AUTOMATION_CURVE_PROBE_SHADER } from './automationCurve';
 
 export interface AssembledShader {
   /** `<file>.wgsl` (plus a variant suffix), or `transition:<id>`. */
@@ -55,6 +56,8 @@ export function listAssembledShaders(): AssembledShader[] {
     { name: 'graphicsOverlay.wgsl', code: GRAPHICS_OVERLAY_SHADER },
     { name: 'yuvPack.wgsl', code: YUV_PACK_SHADER },
     { name: 'frameBlit.wgsl', code: FRAME_BLIT_SHADER },
+    // The automation curve sampler alone (transitions also compile it).
+    { name: 'automationCurve (probe)', code: AUTOMATION_CURVE_PROBE_SHADER },
     { name: 'colorManagement.wgsl', code: COLOR_MANAGEMENT_SHADER },
     { name: 'colorManagement.wgsl (shader-f16)', code: colorManagementShaderF16(), requires: 'shader-f16' },
   ];

@@ -102,6 +102,49 @@ describe('applyProjectOps', () => {
     expect(settingsStore.getState().finishing.grain?.enabled).toBe(false);
   });
 
+  it('sets any registry parameter\'s lane by id, keeping the key shape, in one undo step', async () => {
+    const [a] = await twoClips();
+    const depth = editorStore.getState().undoDepth;
+    const audio = await applyProjectOps([{ op: 'addTrack', kind: 'audio', label: 'Music' }]);
+    const trackId = audio.results[0]!['trackId']!;
+    const eq = { id: 'eq1', kind: 'eq', enabled: true, bands: [{ type: 'peaking', frequency: 1000, gainDb: 0, q: 1, enabled: true }] };
+    const result = await applyProjectOps([
+      { op: 'setTransition', afterClipIndex: 1, type: 'radialIris', duration: 1 },
+      { op: 'setTrackAudioFx', trackId, fx: [eq] },
+      { op: 'setKeyframes', param: 'bus.eq.0.gainDb', trackId, effectId: 'eq1', keyframes: [{ t: 0, value: -6, interp: 'bezier', outT: 0.5, outV: 3 }, { t: 2, value: 6 }] },
+      { op: 'setKeyframes', param: 'transition.custom0', afterClipIndex: 1, keyframes: [{ t: 0, value: 0.2 }, { t: 1, value: 0.8, interp: 'hold' }] },
+      { op: 'setKeyframes', param: 'finishing.bloom.amount', keyframes: [{ t: 0, value: 0 }, { t: 3, value: 0.5 }] },
+      { op: 'setKeyframes', param: 'clip.opacity', clipId: a, keyframes: [{ t: 0, value: 0 }, { t: 1, value: 1 }] },
+      { op: 'setKeyframes', prop: 'pan', clipId: a, keyframes: [{ t: 0, value: -1 }] },
+    ]);
+    expect(result.errors).toEqual([]);
+    const state = editorStore.getState();
+    expect(state.undoDepth).toBe(depth + 2);
+    expect(state.tracks.find((t) => t.id === trackId)!.automation).toEqual({
+      'bus.eq.0.gainDb@eq1': [{ t: 0, value: -6, interp: 'bezier', outT: 0.5, outV: 3 }, { t: 2, value: 6 }],
+    });
+    expect(state.transitions.find((t) => t.afterClipIndex === 1)!.automation).toEqual({
+      'transition.custom0': [{ t: 0, value: 0.2 }, { t: 1, value: 0.8, interp: 'hold' }],
+    });
+    expect(settingsStore.getState().finishing.automation?.['finishing.bloom.amount']).toHaveLength(2);
+    const clip = state.clips.find((c) => c.id === a)!;
+    expect(clip.keyframes?.opacity).toHaveLength(2);
+    expect(clip.automation?.pan).toEqual([{ t: 0, value: -1 }]);
+
+    // A target that does not hold the parameter refuses the batch.
+    const refused = await applyProjectOps([
+      { op: 'setKeyframes', param: 'bus.compressor.ratio', trackId, effectId: 'eq1', keyframes: [{ t: 0, value: 2 }] },
+    ]);
+    expect(refused.ok).toBe(false);
+    expect(refused.refused?.message).toMatch(/compressor parameter, but that effect is a eq/);
+    const unknown = await applyProjectOps([{ op: 'setKeyframes', param: 'clip.nope', clipId: a, keyframes: [] }]);
+    expect(unknown.refused?.message).toMatch(/unknown parameter "clip.nope"/);
+
+    editorStore.getState().undo();
+    expect(editorStore.getState().tracks.find((t) => t.id === trackId)!.automation).toBeUndefined();
+    expect(settingsStore.getState().finishing.automation).toBeUndefined();
+  });
+
   it('is all or nothing: a locked lane refuses with a structured error and nothing changes', async () => {
     const [a, b] = await twoClips();
     editorStore.getState().toggleTrackLocked('v1');

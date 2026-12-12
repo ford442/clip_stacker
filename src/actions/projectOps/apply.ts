@@ -9,8 +9,6 @@
 import type {
   CaptionEntry,
   Clip,
-  ClipAnimatableProp,
-  ClipAutomationProp,
   ClipGroup,
   ClipTransition,
   ExportSettings,
@@ -22,6 +20,14 @@ import type {
   TrackKind,
 } from '../../types';
 import type { Keyframe } from '../../timeline/keyframes';
+import { readKeyframe } from '../../automation/curve';
+import { getAutomatableParam } from '../../automation/params';
+import {
+  ParamAccessError,
+  writeParamKeyframes,
+  type AutomationOwnersEdit,
+  type ParamTarget,
+} from '../../automation/paramAccess';
 import { editorStore } from '../../store/editorStore';
 import { settingsStore } from '../../store/settingsStore';
 import { createClipId } from '../../media/media';
@@ -247,23 +253,38 @@ const HANDLERS: Record<string, Handler> = {
     commitEdit(draft, finalize({ ...draft, transitions }, draft.tracks, draft.clips));
   },
   setKeyframes(draft, op) {
-    const clip = clipOf(draft, op['clipId']);
-    const prop = String(op['prop']);
-    const keyframes = (op['keyframes'] as Keyframe[]).map((k) => ({ t: k.t, value: k.value })).sort((a, b) => a.t - b.t);
-    const next: Clip = { ...clip };
-    if (prop === 'volume' || prop === 'pan' || prop === 'playbackRate') {
-      const automation = { ...(clip.automation ?? {}) };
-      if (keyframes.length > 0) automation[prop as ClipAutomationProp] = keyframes;
-      else delete automation[prop as ClipAutomationProp];
-      if (Object.keys(automation).length > 0) next.automation = automation;
-      else delete next.automation;
-    } else {
-      const lanes = { ...(clip.keyframes ?? {}) };
-      if (keyframes.length > 0) lanes[prop as ClipAnimatableProp] = keyframes;
-      else delete lanes[prop as ClipAnimatableProp];
-      next.keyframes = Object.keys(lanes).length > 0 ? lanes : undefined;
+    const paramId = typeof op['param'] === 'string' ? op['param'] : typeof op['prop'] === 'string' ? `clip.${op['prop']}` : refuse('give `param` (a registry id) or `prop` (a clip lane)');
+    const param = getAutomatableParam(paramId) ?? refuse(`unknown parameter "${paramId}" (see automation/params.ts)`);
+    const target: ParamTarget = {
+      clipId: typeof op['clipId'] === 'string' ? op['clipId'] : undefined,
+      overlayId: typeof op['overlayId'] === 'string' ? op['overlayId'] : undefined,
+      trackId: typeof op['trackId'] === 'string' ? op['trackId'] : undefined,
+      effectId: typeof op['effectId'] === 'string' ? op['effectId'] : undefined,
+      afterClipIndex: typeof op['afterClipIndex'] === 'number' ? op['afterClipIndex'] : undefined,
+    };
+    // A bus lane's chain refuses edits while locked (setTrackAudioFx does too).
+    if (param.owner === 'track') unlocked(trackOf(draft, target.trackId));
+    const raw = op['keyframes'] as unknown[];
+    const keyframes = raw.map((k) => readKeyframe(k));
+    if (keyframes.some((k) => k === null)) refuse('every keyframe needs a finite `t` and `value`');
+    let edit: AutomationOwnersEdit;
+    try {
+      edit = writeParamKeyframes(
+        { ...draft, finishing: draft.finishing ?? settingsStore.getState().finishing },
+        paramId,
+        target,
+        keyframes as Keyframe[],
+      );
+    } catch (error) {
+      if (error instanceof ParamAccessError) refuse(error.message);
+      throw error;
     }
-    commitEdit(draft, finalize(draft, draft.tracks, draft.clips.map((c) => (c.id === clip.id ? next : c))));
+    if (edit.clips) commitEdit(draft, finalize(draft, draft.tracks, edit.clips));
+    if (edit.textOverlays) draft.textOverlays = edit.textOverlays;
+    if (edit.tracks) draft.tracks = edit.tracks;
+    if (edit.transitions) draft.transitions = edit.transitions;
+    if (edit.masterBus) draft.masterBus = edit.masterBus;
+    if (edit.finishing) draft.finishing = edit.finishing;
   },
   addTrack(draft, op) {
     const before = new Set(draft.tracks.map((t) => t.id));

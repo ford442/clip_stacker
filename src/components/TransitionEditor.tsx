@@ -18,6 +18,10 @@ import {
 } from "../webgpu/transitions/customShader";
 import { peekGpuDevice } from "../webgpu/gpuDevice";
 import { MORPH_TRANSITION_TYPE } from "../remote/morphTransition";
+import type { Keyframe } from "../automation/curve";
+import { TRANSITION_CUSTOM_PARAM_IDS } from "../automation/transitionSlots";
+import { KeyframeMiniEditor } from "./KeyframeMiniEditor";
+import { KeyToggle } from "./automation/KeyToggle";
 
 interface Props {
   transition: ClipTransition;
@@ -186,6 +190,17 @@ export function TransitionEditor({
     onUpdate(buildUpdated(type, duration, params, value));
   };
 
+  /** Key slot `slot`'s uniform over the transition's progress (0 … 1); empty clears it. */
+  const setSlotCurve = (slot: number, keys: Keyframe[] | undefined) => {
+    const id = TRANSITION_CUSTOM_PARAM_IDS[slot];
+    if (!id) return;
+    const map = { ...(transition.automation ?? {}) };
+    if (keys && keys.length > 0) map[id] = keys;
+    else delete map[id];
+    const { automation: _previous, ...rest } = buildUpdated(type, duration, params);
+    onUpdate(Object.keys(map).length > 0 ? { ...rest, automation: map } : rest);
+  };
+
   const handleParamChange = (key: string, rawValue: string) => {
     const v = parseFloat(rawValue);
     if (isNaN(v)) return;
@@ -323,20 +338,50 @@ export function TransitionEditor({
         )}
 
         {type !== "none" &&
-          paramDefs.map((param) => (
-            <div className="te-field-group" key={param.key}>
-              <label className="te-label">{param.label}</label>
-              <input
-                type="number"
-                className="te-duration-input"
-                min={param.min}
-                max={param.max}
-                step={param.step ?? 0.1}
-                value={params[param.key] ?? param.default}
-                onChange={(e) => handleParamChange(param.key, e.target.value)}
-              />
-            </div>
-          ))}
+          paramDefs.map((param, slot) => {
+            const value = params[param.key] ?? param.default;
+            const slotId = TRANSITION_CUSTOM_PARAM_IDS[slot];
+            const curve = slotId ? transition.automation?.[slotId] : undefined;
+            return (
+              <div className="te-field-group" key={param.key}>
+                <label className="te-label">{param.label}</label>
+                <span className="automated-field">
+                  <input
+                    type="number"
+                    className="te-duration-input"
+                    min={param.min}
+                    max={param.max}
+                    step={param.step ?? 0.1}
+                    value={value}
+                    disabled={Boolean(curve)}
+                    onChange={(e) => handleParamChange(param.key, e.target.value)}
+                  />
+                  {slotId && (
+                    <KeyToggle
+                      keyed={Boolean(curve)}
+                      onKey={false}
+                      label={`${param.label} over the transition`}
+                      title={curve ? 'Remove the curve (back to the constant value)' : 'Animate over the transition: a curve from its start to its end'}
+                      onClick={() => setSlotCurve(slot, curve ? undefined : [{ t: 0, value }, { t: 1, value }])}
+                    />
+                  )}
+                </span>
+                {curve && (
+                  <KeyframeMiniEditor
+                    label={`${param.label} over the transition (progress)`}
+                    duration={1}
+                    currentTime={0}
+                    keyframes={curve}
+                    defaultValue={value}
+                    min={param.min}
+                    max={param.max}
+                    step={param.step ?? 0.1}
+                    onChange={(keys) => setSlotCurve(slot, keys)}
+                  />
+                )}
+              </div>
+            );
+          })}
 
         <p className="te-hint">{morphHint}</p>
       </div>

@@ -1,7 +1,7 @@
 import type { TextAnimatableProp, TextOverlay, TextOverlayKeyframes } from '../types';
 import { NORMALIZED_LAYOUT_SCHEMA_VERSION } from '../types';
 import { sanitizeFfmpegColor } from '../composition/color';
-import type { Keyframe, KeyframeEasing } from '../timeline/keyframes';
+import { readKeyframe, type Keyframe } from '../automation/curve';
 import {
   DEFAULT_TEXT_OVERLAY_X,
   DEFAULT_TEXT_OVERLAY_Y,
@@ -20,43 +20,18 @@ import { isKnownTextShader } from '../webgpu/text/registry';
 type UnknownRecord = Record<string, unknown>;
 
 const TEXT_ANIMATABLE_PROPS: readonly TextAnimatableProp[] = ['x', 'y', 'opacity'];
-const EASING_TYPES: ReadonlySet<unknown> = new Set<KeyframeEasing['type']>([
-  'linear',
-  'bezier',
-  'bellCurveSmooth',
-  'bellCurveSharp',
-]);
-const EASING_CONTROL_POINTS = ['x1', 'y1', 'x2', 'y2'] as const;
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isEasingType(value: unknown): value is KeyframeEasing['type'] {
-  return EASING_TYPES.has(value);
-}
-
-function readEasing(value: unknown): KeyframeEasing | undefined {
-  if (!isRecord(value) || !isEasingType(value.type)) return undefined;
-  const easing: KeyframeEasing = { type: value.type };
-  for (const key of EASING_CONTROL_POINTS) {
-    const point = value[key];
-    if (typeof point === 'number' && Number.isFinite(point)) easing[key] = point;
-  }
-  return easing;
-}
-
-/** Keep keyframes with a finite numeric `t` and `value`; drop anything else. */
+/** Keep keyframes with a finite numeric `t` and `value` (and their curve shape); drop anything else. */
 function readKeyframeTrack(value: unknown): Keyframe[] {
   if (!Array.isArray(value)) return [];
   const track: Keyframe[] = [];
   for (const entry of value) {
-    if (!isRecord(entry)) continue;
-    const { t, value: keyValue } = entry;
-    if (typeof t !== 'number' || !Number.isFinite(t)) continue;
-    if (typeof keyValue !== 'number' || !Number.isFinite(keyValue)) continue;
-    const easing = readEasing(entry.easing);
-    track.push({ t, value: keyValue, ...(easing ? { easing } : {}) });
+    const key = readKeyframe(entry);
+    if (key) track.push(key);
   }
   return track;
 }

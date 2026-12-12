@@ -1,4 +1,7 @@
 import type { TransitionDef } from './types';
+import { CURVE_MAX_GPU_KEYS } from '../../automation/curve';
+import { TRANSITION_CUSTOM_SLOTS } from '../../automation/transitionSlots';
+import { automationCurveWgsl, GPU_CURVE_SLOT_FLOATS, GPU_CURVE_SLOT_VEC4S } from '../automationCurve';
 
 /** Shared WGSL preamble for all transition shaders (GL-Transitions style). */
 const TRANSITION_PREAMBLE = `
@@ -45,18 +48,35 @@ struct TransitionUniforms {
   toWarpMask: f32,
   _pad0: f32,
   _pad1: f32,
+  // Automation of custom0 … custom3 over progress (ClipTransition.automation):
+  // keys per slot, 0 = the constant customN above; then ${CURVE_MAX_GPU_KEYS} keys
+  // per slot, two vec4s each (webgpu/automationCurve.ts).
+  curveCounts: vec4<f32>,
+  curveKeys: array<vec4<f32>, ${TRANSITION_CUSTOM_SLOTS * GPU_CURVE_SLOT_VEC4S}>,
 };
 
 struct VertexOutput {
   @builtin(position) pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
+  // custom0 … custom3 at this draw's progress: sampled once per vertex
+  // (progress is per draw), not per pixel.
+  @location(1) @interpolate(flat) custom: vec4<f32>,
 };
+
+// What a body's u.custom0 … u.custom3 read (buildTransitionShader rewrites them).
+var<private> transitionCustom: vec4<f32>;
 
 @group(0) @binding(0) var videoSampler: sampler;
 @group(0) @binding(1) var fromTexture: texture_external;
 @group(0) @binding(2) var toTexture: texture_external;
 @group(0) @binding(3) var<uniform> u: TransitionUniforms;
 @group(0) @binding(4) var maskTexture: texture_2d<f32>;
+${automationCurveWgsl('u.curveKeys')}
+fn automatedCustom(slot: u32, value: f32) -> f32 {
+  let count = u32(u.curveCounts[slot] + 0.5);
+  if (count == 0u) { return value; }
+  return automationCurveSample(slot * ${GPU_CURVE_SLOT_VEC4S}u, count, u.progress);
+}
 
 // Same maths as applyLayerWarp() in preview.wgsl — one warp, not a second one.
 fn applyLayerWarp(uv: vec2<f32>, m0: vec3<f32>, m1: vec3<f32>) -> vec2<f32> {
@@ -151,21 +171,49 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
   var out: VertexOutput;
   out.pos = vec4<f32>(ndcX, ndcY, 0.0, 1.0);
   out.uv = uvs[idx];
+  out.custom = vec4<f32>(
+    automatedCustom(0u, u.custom0),
+    automatedCustom(1u, u.custom1),
+    automatedCustom(2u, u.custom2),
+    automatedCustom(3u, u.custom3),
+  );
   return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+  transitionCustom = in.custom;
   return transitionEffect(in.uv);
 }
 `;
 
+const CUSTOM_COMPONENTS = ['x', 'y', 'z', 'w'] as const;
+
+/**
+ * The shader for `def`. A body's `u.custom0` … `u.custom3` read the
+ * automated values (`transitionCustom`), which are the uniforms themselves
+ * when a slot has no curve.
+ */
 export function buildTransitionShader(def: TransitionDef): string {
-  return `${TRANSITION_PREAMBLE}\n${def.wgslBody}\n${TRANSITION_POSTAMBLE}`;
+  const body = def.wgslBody.replace(
+    /\bu\.custom([0-3])\b/g,
+    (_, slot: string) => `transitionCustom.${CUSTOM_COMPONENTS[Number(slot)]!}`,
+  );
+  return `${TRANSITION_PREAMBLE}\n${body}\n${TRANSITION_POSTAMBLE}`;
 }
 
+/** First f32 of `curveCounts`; the curve keys follow it. */
+export const CURVE_COUNTS_UNIFORM_OFFSET = 36;
+
+/**
+ * First f32 of `curveKeys` (slot `s` starts `s * GPU_CURVE_SLOT_FLOATS` later),
+ * which is also how many f32s a draw without automation uploads.
+ */
+export const CURVE_KEYS_UNIFORM_OFFSET = CURVE_COUNTS_UNIFORM_OFFSET + 4;
+
 /** Number of f32 values in TransitionUniforms (must match WGSL struct). */
-export const TRANSITION_UNIFORM_FLOATS = 36;
+export const TRANSITION_UNIFORM_FLOATS =
+  CURVE_KEYS_UNIFORM_OFFSET + TRANSITION_CUSTOM_SLOTS * GPU_CURVE_SLOT_FLOATS;
 
 /** First slot of the outgoing clip's layer warp affine. */
 export const FROM_WARP_UNIFORM_OFFSET = 20;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { audioFxStore, useAudioFxMeters, useLaneGainReduction } from '../../store/audioFxStore';
 import { editorActions, useEditorMasterBus, useEditorTrack, useEditorTracks } from '../../store';
@@ -7,6 +7,9 @@ import { BusFxChainEditor } from './BusFxChainEditor';
 import { LaneDuckPicker } from './LaneDuckPicker';
 import { GainReductionMeter } from './GainReductionMeter';
 import { AudioFxStatusNote } from './AudioFxStatusNote';
+import { BusAutomationScope, type BusAutomationScopeValue } from './AutomatedFxField';
+
+const MASTER_SCOPE: BusAutomationScopeValue = { scope: 'master' };
 
 const KIND_LABEL = { video: 'Video', audio: 'Audio', text: 'Titles' } as const;
 
@@ -54,6 +57,7 @@ export function LaneFxDialog({ trackId, onClose }: { trackId: string; onClose: (
   const track = useEditorTrack(trackId);
   const tracks = useEditorTracks();
   const gainReduction = useLaneGainReduction(trackId);
+  const scope = useMemo<BusAutomationScopeValue>(() => ({ scope: 'bus', trackId }), [trackId]);
   if (!track) return null;
   const label = track.label ?? KIND_LABEL[track.kind];
   const locked = Boolean(track.locked);
@@ -65,6 +69,8 @@ export function LaneFxDialog({ trackId, onClose }: { trackId: string; onClose: (
       {locked && <p className="inspector-warning">{label} is locked. Unlock it (L) to edit its effects.</p>}
       <AudioFxStatusNote />
       <GainReductionMeter db={gainReduction} label={label} />
+      <p className="inspector-hint">◇ / ◆ beside a field automates it: a key at the playhead (A on the lane shows the curve).</p>
+      <BusAutomationScope.Provider value={scope}>
       <section className="bus-fx-section">
         <h4>Insert chain</h4>
         <p className="inspector-hint">
@@ -88,6 +94,7 @@ export function LaneFxDialog({ trackId, onClose }: { trackId: string; onClose: (
           onChange={(next, coalesce) => editorActions.setTrackDuck(trackId, next, coalesce ? `busduck:${trackId}` : undefined)}
         />
       </section>
+      </BusAutomationScope.Provider>
     </DialogFrame>
   );
 }
@@ -107,6 +114,7 @@ export function MasterBusDialog({ onClose }: { onClose: () => void }) {
           Runs on the sum of every lane{ducks > 0 ? ' (after the lane ducks)' : ''}. The export loudness target
           (Export → Loudness) comes after it.
         </p>
+        <BusAutomationScope.Provider value={MASTER_SCOPE}>
         <BusFxChainEditor
           fx={masterBus?.fx}
           label="Master"
@@ -116,6 +124,7 @@ export function MasterBusDialog({ onClose }: { onClose: () => void }) {
             editorActions.setMasterBus({ ...rest, ...(fx && { fx }) }, coalesce ? 'busfx:master' : undefined);
           }}
         />
+        </BusAutomationScope.Provider>
       </section>
     </DialogFrame>
   );

@@ -147,4 +147,26 @@ describe('TransitionEditor', () => {
       expect.objectContaining({ type: 'filmBurn', customShader: undefined }),
     );
   });
+
+  it('◇ animates a parameter over the transition; ◆ drops the curve', () => {
+    const onUpdate = vi.fn();
+    const transition: ClipTransition = { afterClipIndex: 1, type: 'directional', duration: 0.5, params: { dirX: 0.5 } };
+    const el = mount({ transition, onUpdate });
+    const toggle = el.querySelector<HTMLButtonElement>('.kf-toggle')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    act(() => toggle.click());
+    const updated = onUpdate.mock.lastCall![0] as ClipTransition;
+    expect(updated.automation).toEqual({
+      'transition.custom0': [
+        { t: 0, value: 0.5 },
+        { t: 1, value: 0.5 },
+      ],
+    });
+    // The parent re-renders with the curve: the constant is disabled and a curve editor shows.
+    act(() => root!.render(<TransitionEditor transition={updated} clipATitle="A" clipBTitle="B" onUpdate={onUpdate} onClose={() => undefined} />));
+    expect(el.querySelector<HTMLInputElement>('.te-duration-input[disabled]')).not.toBeNull();
+    expect(el.textContent).toContain('over the transition (progress)');
+    act(() => el.querySelector<HTMLButtonElement>('.kf-toggle')!.click());
+    expect((onUpdate.mock.lastCall![0] as ClipTransition).automation).toBeUndefined();
+  });
 });

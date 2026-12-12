@@ -1,23 +1,23 @@
 /**
- * Keyframe sampling — linear and cubic-bezier easing between keyframes.
+ * Keyframe tracks — the timeline's entry point to the curve model
+ * (`src/automation/curve.ts`): types, sampling, and the edit helpers the
+ * keyframe editors use.
  */
 
-export interface KeyframeEasing {
-  type: 'linear' | 'bezier' | 'bellCurveSmooth' | 'bellCurveSharp';
-  /** Cubic-bezier control points (0–1) used when type is 'bezier'. */
-  x1?: number;
-  y1?: number;
-  x2?: number;
-  y2?: number;
-}
+import {
+  cubicBezier,
+  sortKeyframes,
+  type Keyframe,
+  type KeyframeEasing,
+} from '../automation/curve';
 
-export interface Keyframe {
-  /** Local time in seconds. */
-  t: number;
-  value: number;
-  /** Easing from this keyframe toward the next (defaults to linear). */
-  easing?: KeyframeEasing;
-}
+export {
+  cubicBezier,
+  sampleKeyframes,
+  sortKeyframes,
+  type Keyframe,
+  type KeyframeEasing,
+} from '../automation/curve';
 
 export const DEFAULT_LINEAR_EASING: KeyframeEasing = { type: 'linear' };
 
@@ -30,41 +30,11 @@ export const EASING_PRESETS = {
   bellCurveSharp: { type: 'bellCurveSharp' as const },
 };
 
-export function sortKeyframes(keyframes: Keyframe[]): Keyframe[] {
-  return [...keyframes].sort((a, b) => a.t - b.t);
-}
-
-/** Sample a scalar track at local time `t` (seconds). */
-export function sampleKeyframes(
-  keyframes: Keyframe[] | undefined,
-  t: number,
-  defaultValue: number,
-): number {
-  if (!keyframes || keyframes.length === 0) return defaultValue;
-
-  const track = sortKeyframes(keyframes);
-  if (track.length === 1) return track[0]!.value;
-
-  if (t <= track[0]!.t) return track[0]!.value;
-
-  for (let i = 0; i < track.length - 1; i++) {
-    const a = track[i]!;
-    const b = track[i + 1]!;
-    if (t >= a.t && t <= b.t) {
-      const span = b.t - a.t;
-      if (span <= 0) return b.value;
-      const rawU = (t - a.t) / span;
-      const easedU = applyEasing(rawU, a.easing);
-      return a.value + (b.value - a.value) * easedU;
-    }
-  }
-
-  const lastSegment = track[track.length - 2]!;
-  const lastKey = track[track.length - 1]!;
-  const endEasedU = applyEasing(1, lastSegment.easing);
-  return lastSegment.value + (lastKey.value - lastSegment.value) * endEasedU;
-}
-
+/**
+ * Legacy easing of a 0–1 segment progress. `sampleKeyframes` evaluates the
+ * same operations from the packed curve; this stays as the reference for
+ * the editors' previews and the byte-identity tests.
+ */
 export function applyEasing(u: number, easing: KeyframeEasing | undefined): number {
   const clamped = Math.max(0, Math.min(1, u));
   const e = easing ?? DEFAULT_LINEAR_EASING;
@@ -77,44 +47,6 @@ export function applyEasing(u: number, easing: KeyframeEasing | undefined): numb
     return fold === 0 ? 0 : Math.pow(2, 10 * fold - 10);
   }
   return cubicBezier(clamped, e.x1 ?? 0, e.y1 ?? 0, e.x2 ?? 1, e.y2 ?? 1);
-}
-
-/**
- * CSS cubic-bezier easing — solves y(t) for given x=u using Newton iteration.
- * Control points are in unit square (standard CSS semantics).
- */
-export function cubicBezier(
-  u: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  const targetX = Math.max(0, Math.min(1, u));
-  if (targetX <= 0) return 0;
-  if (targetX >= 1) return 1;
-
-  let t = targetX;
-  for (let i = 0; i < 8; i++) {
-    const x =
-      3 * (1 - t) * (1 - t) * t * x1 +
-      3 * (1 - t) * t * t * x2 +
-      t * t * t -
-      targetX;
-    const dx =
-      3 * (1 - t) * (1 - t) * x1 +
-      6 * (1 - t) * t * (x2 - x1) +
-      3 * t * t * (1 - x2);
-    if (Math.abs(dx) < 1e-6) break;
-    t -= x / dx;
-    t = Math.max(0, Math.min(1, t));
-  }
-
-  return (
-    3 * (1 - t) * (1 - t) * t * y1 +
-    3 * (1 - t) * t * t * y2 +
-    t * t * t
-  );
 }
 
 export function upsertKeyframe(

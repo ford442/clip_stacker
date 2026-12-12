@@ -11,8 +11,10 @@ import {
   normalizeLaneDuck,
   normalizeLoudnessTarget,
   normalizeMasterBus,
+  pruneEffectAutomation,
   type BusEffect,
 } from './audioBus';
+import { setTrackAudioFx } from '../timeline/trackLanes';
 import { createProjectSnapshot, serializeProject, applyProjectData } from '../project';
 import { createTestClip } from '../project/project.test.helpers';
 import type { Track } from '../types';
@@ -136,5 +138,59 @@ describe('audioBus: project round-trip', () => {
     expect(restored.tracks.find((t) => t.id === 'v1')).not.toHaveProperty('audioFx');
     expect(restored.tracks.find((t) => t.id === 'a1')).not.toHaveProperty('duck');
     expect(restored.masterBus).toBeUndefined();
+  });
+});
+
+describe('audioBus: automation of removed effects', () => {
+  const curve = [
+    { t: 0, value: -20 },
+    { t: 2, value: -6 },
+  ];
+
+  it('removing an effect drops its curves and keeps the rest', () => {
+    const comp = createBusEffect('compressor');
+    const gate = createBusEffect('gate');
+    const lane: Track = {
+      id: 'a1',
+      kind: 'audio',
+      items: [],
+      audioFx: [comp, gate],
+      automation: {
+        [`bus.compressor.thresholdDb@${comp.id}`]: curve,
+        [`bus.gate.thresholdDb@${gate.id}`]: curve,
+        'bus.duck.depthDb': curve,
+      },
+    };
+    const [next] = setTrackAudioFx([lane], 'a1', [gate]);
+    expect(Object.keys(next!.automation!)).toEqual([
+      `bus.gate.thresholdDb@${gate.id}`,
+      'bus.duck.depthDb',
+    ]);
+    const onlyGate = { ...lane, automation: { [`bus.gate.thresholdDb@${gate.id}`]: curve } };
+    const [dry] = setTrackAudioFx([onlyGate], 'a1', undefined);
+    expect(dry).not.toHaveProperty('automation');
+    expect(pruneEffectAutomation(undefined, [gate])).toBeUndefined();
+  });
+
+  it('master and saved lanes shed curves whose effect is gone on load', async () => {
+    const limiter = createBusEffect('limiter');
+    expect(
+      normalizeMasterBus({
+        fx: [limiter],
+        automation: { [`master.limiter.ceilingDb@${limiter.id}`]: curve, 'master.limiter.ceilingDb@gone': curve },
+      })?.automation,
+    ).toEqual({ [`master.limiter.ceilingDb@${limiter.id}`]: curve });
+    expect(normalizeMasterBus({ automation: { 'master.eq.0.gainDb@gone': curve } })).toBeUndefined();
+
+    const clips = [createTestClip('a', 4, 'A')];
+    const lanes: Track[] = [
+      { id: 'v1', kind: 'video', items: [{ clipId: 'a', startTime: 0 }] },
+      { id: 'a1', kind: 'audio', items: [], duck: { sourceTrackId: 'v1', depthDb: 12, thresholdDb: -35, attack: 0.03, hold: 0.2, release: 0.6 } },
+    ];
+    const project = serializeProject(createProjectSnapshot({ clips, tracks: lanes }));
+    const hand = JSON.parse(JSON.stringify(project));
+    hand.tracks[1].automation = { 'bus.gate.thresholdDb@gone': curve, 'bus.duck.depthDb': curve };
+    const restored = await applyProjectData(hand, clips);
+    expect(restored.tracks.find((t) => t.id === 'a1')!.automation).toEqual({ 'bus.duck.depthDb': curve });
   });
 });

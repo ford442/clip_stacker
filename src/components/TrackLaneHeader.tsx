@@ -9,7 +9,11 @@ import {
 } from '../timeline/trackModel';
 import { editorStore } from '../store/editorStore';
 import { activeBusEffectCount, laneDuckActive } from '../audio/audioBus';
-import { LaneFxDialog } from './audio/BusFxDialog';
+import { LazyBoundary, lazyNamed } from './LazyBoundary';
+import { automationViewActions, useAutomationLaneShown } from '../store/automationViewStore';
+
+// The bus dialog (chain editor, automation toggles, the registry) loads on first open.
+const LaneFxDialog = lazyNamed(() => import('./audio/BusFxDialog'), 'LaneFxDialog');
 
 /**
  * Lane chrome for one timeline track (#168 Phase A).
@@ -39,6 +43,7 @@ function TrackLaneHeaderImpl({ trackId, showRemove = true }: Props) {
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState('');
   const [fxOpen, setFxOpen] = useState(false);
+  const automationShown = useAutomationLaneShown(trackId) !== undefined;
   const resizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
   const label = track?.label ?? (track ? KIND_LABEL[track.kind] : '');
@@ -154,6 +159,18 @@ function TrackLaneHeaderImpl({ trackId, showRemove = true }: Props) {
             {ducked && <span className="timeline-lane-fx-duck" aria-hidden="true" />}
           </button>
         )}
+        {track.kind !== 'text' && (
+          <button
+            type="button"
+            className={`timeline-lane-toggle timeline-lane-auto${automationShown ? ' is-active' : ''}${track.automation ? ' has-automation' : ''}`}
+            aria-pressed={automationShown}
+            aria-label={`${label} automation lane`}
+            onClick={() => automationViewActions.toggleLane(trackId)}
+            title={`${label} bus automation: show the lane (read / write / touch / latch)`}
+          >
+            A
+          </button>
+        )}
         {removable && (
           <button
             type="button"
@@ -190,7 +207,11 @@ function TrackLaneHeaderImpl({ trackId, showRemove = true }: Props) {
         aria-valuemin={MIN_TRACK_HEIGHT}
         aria-valuemax={MAX_TRACK_HEIGHT}
       />
-      {fxOpen && <LaneFxDialog trackId={trackId} onClose={() => setFxOpen(false)} />}
+      {fxOpen && (
+        <LazyBoundary label="Lane bus" fallback={null}>
+          <LaneFxDialog trackId={trackId} onClose={() => setFxOpen(false)} />
+        </LazyBoundary>
+      )}
     </div>
   );
 }

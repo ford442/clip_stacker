@@ -22,6 +22,8 @@
  * - `timelineSummary`, `autoSaveSummary`, `crash` — for the smoke flows.
  * - `listShaders()` — every WGSL module as its pass assembles it
  *   (`webgpu/shaderCatalog.ts`), for `e2e/shaders.spec.ts` to compile.
+ * - `automationCurveParity()` — the WGSL automation curve sampler against
+ *   the TS reference on the device (`curveProbe.ts`).
  */
 
 import type { Clip, Project } from '../../types';
@@ -59,6 +61,7 @@ import { previewCacheStore } from '../../store/previewCacheStore';
 import { previewCacheBinding } from '../../actions/previewCacheBinding';
 import { previewMetrics } from '../../composition/previewMetrics';
 import { mp4Digest } from './mp4Digest';
+import { automationCurveParity } from './curveProbe';
 
 let demoFiles: Map<string, File> | null = null;
 
@@ -476,6 +479,7 @@ export const testHarness = {
   autoSaveSummary,
   crash,
   listShaders: listAssembledShaders,
+  automationCurveParity,
   renderCache,
   previewCache,
   /** SHA-256 of a file with its MP4 header times zeroed (bit-identical exports match). */

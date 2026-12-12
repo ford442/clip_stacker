@@ -70,6 +70,7 @@ import {
   normalizeBloomPass,
   type BloomSettings,
 } from './bloom';
+import { readAutomationMap } from '../automation/curve';
 import { clamp01 } from '../utils/math';
 
 export type { PrimaryColorSettings } from './primaryColor';
@@ -137,7 +138,16 @@ export interface FinishingSettings {
   chromaticAberration?: ChromaticAberrationPass;
   bloom?: BloomPass;
   grain?: GrainPass;
+  /**
+   * Keyframed finishing fields (`finishing.<pass>.<field>` registry ids,
+   * output seconds), sampled per frame by `resolveFinishingAt`
+   * (`finishingAutomation.ts`). Not a pass: presets never carry it.
+   */
+  automation?: import('../automation/curve').AutomationMap | undefined;
 }
+
+/** The passes of `FinishingSettings` (every key but `automation`). */
+export type FinishingPassKey = Exclude<keyof FinishingSettings, 'automation'>;
 
 export const DEFAULT_NOISE_REDUCTION: NoiseReductionPass = {
   enabled: false,
@@ -346,6 +356,7 @@ function normalizeLutPass(raw: Partial<LutFinishingPass> | undefined): LutFinish
 export function normalizeFinishingSettings(
   raw: Partial<FinishingSettings> | undefined,
 ): FinishingSettings {
+  const automation = readAutomationMap(raw?.automation);
   return {
     noiseReduction: normalizeNoiseReductionPass(raw?.noiseReduction, DEFAULT_NOISE_REDUCTION),
     primaryColor: normalizePrimaryColorPass(raw?.primaryColor, DEFAULT_PRIMARY_COLOR),
@@ -359,6 +370,8 @@ export function normalizeFinishingSettings(
     ),
     bloom: normalizeBloomPass(raw?.bloom, DEFAULT_BLOOM),
     grain: normalizeGrainPass(raw?.grain, DEFAULT_GRAIN),
+    // Omitted when there is none, so projects without it normalize as before.
+    ...(automation ? { automation } : {}),
   };
 }
 

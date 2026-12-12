@@ -48,8 +48,10 @@ enum {
 };
 
 /**
- * Packed keyframe: seven doubles, sorted by time within each curve. Mirrors
- * `Keyframe` / `sampleKeyframes` in `src/utils/keyframes.ts` (clip-local seconds).
+ * Packed keyframe: seven doubles, sorted by time within each curve. The
+ * curve model's packed key (`packCurve` / `samplePackedCurve` in
+ * `src/automation/curve.ts`; C++ in curve.h). `EASING` shapes the segment
+ * to the next key; `X1..Y2` are its coefficients.
  */
 enum {
   MIX_KEY_TIME = 0,
@@ -62,12 +64,44 @@ enum {
   MIX_KEY_STRIDE = 7,
 };
 
-/** `KeyframeEasing.type` codes. */
+/** Segment kinds (`CURVE_KIND` in curve.ts); unknown codes sample as `MIX_EASING_BEZIER`. */
 enum {
   MIX_EASING_LINEAR = 0,
+  /** CSS cubic-bezier easing: X1..Y2 in the unit square. */
   MIX_EASING_BEZIER = 1,
   MIX_EASING_BELL_SMOOTH = 2,
   MIX_EASING_BELL_SHARP = 3,
+  /** The key's value until the next key. */
+  MIX_EASING_HOLD = 4,
+  /**
+   * 2-D cubic in (time, value): X1 / X2 are the handles' times as fractions
+   * of the segment (0..1), Y1 / Y2 their values relative to this key / the next.
+   */
+  MIX_EASING_VALUE_BEZIER = 5,
+};
+
+/**
+ * Packed bus automation row: six doubles. A curve (`MIX_KEY_STRIDE` rows of
+ * the key blob, times in timeline seconds) drives one field of one effect
+ * row. The graph samples it every `kControlFrames` frames of timeline time
+ * (lane rows at the lane input's frame, master rows at the master input's),
+ * clamps it to [MIN, MAX] and retunes that stage in place, state kept.
+ */
+enum {
+  /** Effect row (absolute index into `effects`). */
+  MIX_AUTO_ROW = 0,
+  /** The `MIX_FX_*` field it drives: FREQ, GAIN_DB, Q, THRESHOLD_DB, RATIO, ATTACK, RELEASE, KNEE_DB, HOLD or RANGE_DB. */
+  MIX_AUTO_FIELD = 1,
+  MIX_AUTO_KEY_FIRST = 2,
+  MIX_AUTO_KEY_COUNT = 3,
+  MIX_AUTO_MIN = 4,
+  MIX_AUTO_MAX = 5,
+  MIX_AUTO_STRIDE = 6,
+};
+
+enum {
+  /** Automated fields per graph. */
+  MIX_AUTO_MAX_ROWS = 256,
 };
 
 /**
@@ -474,6 +508,37 @@ void bus_graph_reset_meter(BusGraphHandle* graph);
 void bus_graph_reset(BusGraphHandle* graph);
 
 void bus_graph_destroy(BusGraphHandle* graph);
+
+/**
+ * Replace the graph's parameter automation: `rows` is
+ * `row_count * MIX_AUTO_STRIDE` doubles, `keys` `key_count * MIX_KEY_STRIDE`
+ * (both copied). Fields that lose their curve return to the layout's value.
+ * Allocates only when the automation outgrows what the graph holds (the
+ * worklet sends it with the layout, not per quantum). CS_EINVAL for a bad
+ * row (unknown field, a limiter's look-ahead, a key range past `key_count`,
+ * keys out of time order); rows naming an effect row that is not a stage
+ * are ignored. CS_ENOMEM on OOM (the old automation is kept).
+ */
+int bus_graph_set_automation(BusGraphHandle* graph, const double* rows, int row_count, const double* keys,
+                             int key_count);
+
+/**
+ * Timeline frame of the next input frame (automation's clock). A new graph
+ * starts at 0 and advances by every processed frame; the preview's worklet
+ * sets it when playback starts or seeks.
+ */
+int bus_graph_set_position(BusGraphHandle* graph, double frame);
+
+/** `bus_graph_set_automation` for a bus session's graph (CS_OK and nothing to do without one). */
+int mix_bus_session_set_automation(MixFxSession* session, const double* rows, int row_count, const double* keys,
+                                   int key_count);
+
+/**
+ * Sample a packed curve (`key_count` sorted `MIX_KEY_STRIDE` rows) at `n`
+ * times into `out`: the engine's curve evaluation on its own, for parity
+ * tests against the TS and WGSL samplers.
+ */
+int automation_curve_sample(const double* keys, int key_count, const double* times, int n, double* out);
 
 /**
  * ITU-R BS.1770-4 / EBU Tech 3341 loudness meter on its own: K-weighting,

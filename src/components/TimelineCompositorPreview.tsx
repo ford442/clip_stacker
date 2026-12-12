@@ -490,6 +490,8 @@ export function TimelineCompositorPreview({
     cancelAnimationFrame(rafRef.current);
     engineRef.current?.pauseDecoders();
   }, [isPlaying, previewActive]);
+  // Published for automation recording passes, which start and end with playback.
+  useEffect(() => { playbackStore.getState().setPlaying(isPlaying); return () => playbackStore.getState().setPlaying(false); }, [isPlaying]);
 
   useEffect(() => {
     playingRef.current = isPlaying;

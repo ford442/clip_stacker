@@ -13,6 +13,7 @@ import type {
   TextOverlayStyle,
   Track,
 } from '../types';
+import { readAutomationMap } from '../automation/curve';
 import { createClipId, getMediaInfo, MIN_CLIP_DURATION } from '../media/media';
 import {
   migrateClipKeyframesToNormalized,
@@ -39,7 +40,7 @@ import { deserializeTextOverlays, usesPixelLayoutForProject } from './applyTextO
 import type { AppliedProjectData, ApplyProjectDataOptions } from './types';
 import { normalizeClipAutomation } from '../timeline/clipAutomation';
 import { normalizeClipAudioEffects } from '../audio/audioEffects';
-import { normalizeBusEffects, normalizeLaneDuck, normalizeMasterBus } from '../audio/audioBus';
+import { normalizeBusEffects, normalizeLaneDuck, normalizeMasterBus, pruneEffectAutomation } from '../audio/audioBus';
 import { createCaptionId, normalizeCaptions } from '../captions/subtitles';
 import { createSequenceClip, syncSequenceDurations } from '../timeline/sequenceModel';
 import { sanitizeSequenceClip } from '../timeline/sequenceResolve';
@@ -161,6 +162,7 @@ function deserializeTransitions(raw: Project['transitions']): ClipTransition[] {
         type: t.type ?? 'dissolve',
         duration: Number(t.duration ?? 0.5),
         ...(t.params ? { params: t.params } : {}),
+        ...(readAutomationMap(t.automation) ? { automation: readAutomationMap(t.automation)! } : {}),
         ...(typeof t.customShader === 'string' ? { customShader: t.customShader } : {}),
         ...(t.morphSegment
           ? {
@@ -185,6 +187,7 @@ function deserializeTracks(raw: Project['tracks']): Track[] | undefined {
         // Malformed effects are dropped, not thrown on; titles lanes carry no audio.
         const audioFx = kind === 'text' ? undefined : normalizeBusEffects(t.audioFx);
         const duck = kind === 'text' ? undefined : normalizeLaneDuck(t.duck);
+        const automation = kind === 'text' ? undefined : pruneEffectAutomation(readAutomationMap(t.automation), audioFx);
         return {
           id: String(t.id),
           kind,
@@ -200,6 +203,7 @@ function deserializeTracks(raw: Project['tracks']): Track[] | undefined {
           ...(t.height != null ? { height: Number(t.height) } : {}),
           ...(audioFx ? { audioFx } : {}),
           ...(duck ? { duck } : {}),
+          ...(automation ? { automation } : {}),
         };
       })
     : undefined;

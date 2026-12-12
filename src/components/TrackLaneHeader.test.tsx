@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { TrackLaneHeader } from './TrackLaneHeader';
 import { editorStore, __resetEditorStoreForTests } from '../store/editorStore';
 import { MAIN_VIDEO_TRACK_ID, OVERLAY_VIDEO_TRACK_ID } from '../timeline/trackModel';
+import { automationViewStore } from '../store/automationViewStore';
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -12,6 +13,18 @@ function render(node: React.ReactNode) {
   act(() => {
     root.render(node);
   });
+}
+
+/** The bus dialog is a lazy chunk: wait for it to mount. */
+async function findDialog(): Promise<Element> {
+  for (let i = 0; i < 200; i++) {
+    const dialog = document.body.querySelector('[role="dialog"]');
+    if (dialog) return dialog;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error('The dialog never opened');
 }
 
 function click(label: string) {
@@ -44,7 +57,7 @@ describe('TrackLaneHeader', () => {
     const toggles = Array.from(container.querySelectorAll('.timeline-lane-toggle')).map(
       (b) => b.textContent,
     );
-    expect(toggles).toEqual(['M', 'L', 'FX']);
+    expect(toggles).toEqual(['M', 'L', 'FX', 'A']);
   });
 
   it('M toggles the lane mute flag in the store', () => {
@@ -81,11 +94,11 @@ describe('TrackLaneHeader', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('FX opens the lane bus dialog; adding an effect is one undo step', () => {
+  it('FX opens the lane bus dialog; adding an effect is one undo step', async () => {
     render(<TrackLaneHeader trackId={MAIN_VIDEO_TRACK_ID} showRemove={false} />);
     const depth = editorStore.getState().undoDepth;
     click('FX');
-    const dialog = document.body.querySelector('[role="dialog"]');
+    const dialog = await findDialog();
     expect(dialog?.getAttribute('aria-label')).toBe('Video 1: lane bus');
     const add = dialog!.querySelector<HTMLSelectElement>('select[aria-label="Add an effect to Video 1"]')!;
     act(() => {
@@ -105,11 +118,11 @@ describe('TrackLaneHeader', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('a locked lane opens its FX read-only', () => {
+  it('a locked lane opens its FX read-only', async () => {
     act(() => editorStore.getState().toggleTrackLocked(MAIN_VIDEO_TRACK_ID));
     render(<TrackLaneHeader trackId={MAIN_VIDEO_TRACK_ID} showRemove={false} />);
     click('FX');
-    const dialog = document.body.querySelector('[role="dialog"]')!;
+    const dialog = await findDialog();
     expect(dialog.textContent).toContain('is locked');
     expect(dialog.querySelector<HTMLSelectElement>('select[aria-label="Add an effect to Video 1"]')!.disabled).toBe(
       true,
@@ -119,10 +132,20 @@ describe('TrackLaneHeader', () => {
     });
   });
 
+  it('A shows and hides the lane bus automation row', () => {
+    render(<TrackLaneHeader trackId={MAIN_VIDEO_TRACK_ID} showRemove={false} />);
+    click('A');
+    expect(automationViewStore.getState().lanes[MAIN_VIDEO_TRACK_ID]).toBe('');
+    expect(container.querySelector('.timeline-lane-auto')?.getAttribute('aria-pressed')).toBe('true');
+    click('A');
+    expect(MAIN_VIDEO_TRACK_ID in automationViewStore.getState().lanes).toBe(false);
+  });
+
   it('titles lanes have no FX', () => {
     act(() => editorStore.getState().addTrack('text'));
     const titles = editorStore.getState().tracks.find((t) => t.kind === 'text')!;
     render(<TrackLaneHeader trackId={titles.id} />);
     expect(container.querySelector('.timeline-lane-fx')).toBeNull();
+    expect(container.querySelector('.timeline-lane-auto')).toBeNull();
   });
 });

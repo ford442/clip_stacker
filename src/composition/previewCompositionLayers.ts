@@ -83,6 +83,7 @@ function buildCrossfadeForSegment(
     incomingClipId: segment.clip.id,
     role: 'incoming',
     ...(transition.params !== undefined && { params: transition.params }),
+    ...(transition.automation !== undefined && { automation: transition.automation }),
   };
 }
 

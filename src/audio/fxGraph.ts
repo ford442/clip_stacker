@@ -31,7 +31,9 @@ import {
   MIX_FX_STRIDE,
   packBusEffectRows,
   packDuckRow,
+  type BusRowMap,
 } from '../wasm/mediaEngineLayout';
+import { packBusAutomation, type BusAutomationPack, type BusAutomationSource } from './busAutomation';
 
 export interface BusGraphPlan {
   /** Lane track ids in packed order: an entry's `MIX_ENTRY_FX_BUS` is its index here. */
@@ -57,6 +59,8 @@ export interface BusGraphPlan {
   tapTrackIds: string[];
   /** The direct (unrouted) input is tapped too, as the last tap. */
   tapDirect: boolean;
+  /** Keyframed bus parameters (`busAutomation.ts`): empty when nothing is automated. */
+  automation: BusAutomationPack;
 }
 
 export interface BusGraphOptions {
@@ -127,18 +131,42 @@ export function planBusGraph(
   const effects: number[] = [];
   const buses: number[] = [];
   const resolved: BusGraphPlan['ducks'] = [];
+  const automated: BusAutomationSource[] = [];
   for (const lane of lanes) {
     const first = effects.length / MIX_FX_STRIDE;
-    effects.push(...packBusEffectRows(lane.audioFx));
+    const rowMap: BusRowMap = new Map();
+    effects.push(...packBusEffectRows(lane.audioFx, rowMap));
     const duck = ducks.get(lane.id);
+    let duckRow: number | undefined;
     if (duck) {
+      duckRow = effects.length / MIX_FX_STRIDE;
       effects.push(...packDuckRow(duck, laneIndex.get(duck.sourceTrackId)!));
       resolved.push({ trackId: lane.id, keyTrackId: duck.sourceTrackId });
     }
     buses.push(first, effects.length / MIX_FX_STRIDE - first, tapped.has(lane.id) ? MIX_BUS_TAP : 0);
+    if (lane.automation) {
+      automated.push({
+        scope: 'bus',
+        map: lane.automation,
+        effects: lane.audioFx,
+        firstRow: first,
+        rowMap,
+        ...(duckRow !== undefined ? { duckRow } : {}),
+      });
+    }
   }
   const masterFirst = effects.length / MIX_FX_STRIDE;
-  effects.push(...packBusEffectRows(masterBus?.fx));
+  const masterRows: BusRowMap = new Map();
+  effects.push(...packBusEffectRows(masterBus?.fx, masterRows));
+  if (masterBus?.automation) {
+    automated.push({
+      scope: 'master',
+      map: masterBus.automation,
+      effects: masterBus.fx,
+      firstRow: masterFirst,
+      rowMap: masterRows,
+    });
+  }
   const masterCount = effects.length / MIX_FX_STRIDE - masterFirst;
   const finalFirst = effects.length / MIX_FX_STRIDE;
   effects.push(...(options.finalRows ?? []));
@@ -158,6 +186,7 @@ export function planBusGraph(
     processing: effects.length > 0 || outputGainDb !== 0,
     tapTrackIds: lanes.filter((lane) => tapped.has(lane.id)).map((lane) => lane.id),
     tapDirect: options.tapDirect === true,
+    automation: packBusAutomation(automated),
   };
 }
 

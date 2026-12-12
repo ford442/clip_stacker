@@ -278,6 +278,7 @@ export class AudioPlaybackManager {
     this.pausedAt = Math.max(0, timelineTime);
     this.timelineOrigin = this.pausedAt;
     this.contextOrigin = this.ctx.currentTime;
+    this.busRouting.setTransport(this.timelineOrigin, this.contextOrigin, this.ctx.sampleRate);
     this.state = 'playing';
     await this.scheduleFrom(this.pausedAt);
     this.emit();
@@ -320,6 +321,7 @@ export class AudioPlaybackManager {
     this.busRouting.reset();
     this.timelineOrigin = this.pausedAt;
     this.contextOrigin = this.ctx.currentTime;
+    this.busRouting.setTransport(this.timelineOrigin, this.contextOrigin, this.ctx.sampleRate);
     await this.scheduleFrom(this.pausedAt);
     this.emit();
   }
@@ -431,6 +433,7 @@ export class AudioPlaybackManager {
     this.stopSources();
     this.timelineOrigin = t;
     this.contextOrigin = this.ctx.currentTime;
+    this.busRouting.setTransport(t, this.contextOrigin, this.ctx.sampleRate);
     await this.scheduleFrom(t);
   }
 

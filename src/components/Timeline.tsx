@@ -36,6 +36,7 @@ import { SyncDragProvider } from '../context/SyncDragContext';
 import { useTimelineDragDrop } from '../hooks/useTimelineDragDrop';
 import { TimelineHeader } from './TimelineHeader';
 import { TimelineLaneRows } from './TimelineLaneRows';
+import { AutomationLaneSlot } from './automation/AutomationSlots';
 import { TimelinePlayhead } from './TimelinePlayhead';
 import { TimelineRuler } from './TimelineRuler';
 import { TimelineSelectionScroll } from './TimelineSelectionScroll';
@@ -496,6 +497,7 @@ function TimelineImpl({
 
         </div>
         </div>
+        <AutomationLaneSlot trackId={MAIN_VIDEO_TRACK_ID} contentWidth={contentWidth} pixelsPerSecond={pixelsPerSecond} />
 
         <TimelineLaneRows
           tracks={tracks}

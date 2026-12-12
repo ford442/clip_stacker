@@ -1,5 +1,5 @@
 import { DEFAULT_LANE_DUCK, DUCK_LIMITS, type LaneDuck, type LaneDuckSettings } from '../../audio/audioBus';
-import { FxNumberField } from './FxNumberField';
+import { AutomatedFxField } from './AutomatedFxField';
 
 export interface DuckCandidate {
   id: string;
@@ -62,11 +62,11 @@ export function LaneDuckPicker({ label, isAudioLane, duck, candidates, disabled 
       )}
       {sidechain && (
         <div className="inspector-fx-row">
-          <FxNumberField label="Depth (dB)" value={sidechain.depthDb} {...DUCK_LIMITS.depthDb} step={0.5} disabled={disabled} title="How far this lane drops while the key plays." onCommit={(depthDb) => set({ depthDb })} />
-          <FxNumberField label="Threshold (dB)" value={sidechain.thresholdDb} {...DUCK_LIMITS.thresholdDb} step={0.5} disabled={disabled} title="The key lane counts as playing above this peak level." onCommit={(thresholdDb) => set({ thresholdDb })} />
-          <FxNumberField label="Attack (ms)" value={sidechain.attack} {...DUCK_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} title="Time to reach the full depth." onCommit={(attack) => set({ attack })} />
-          <FxNumberField label="Hold (ms)" value={sidechain.hold} {...DUCK_LIMITS.hold} step={0.001} scale={1000} disabled={disabled} title="Stays down this long after the key stops (bridges pauses between words)." onCommit={(hold) => set({ hold })} />
-          <FxNumberField label="Release (ms)" value={sidechain.release} {...DUCK_LIMITS.release} step={0.001} scale={1000} disabled={disabled} title="Time to come back up." onCommit={(release) => set({ release })} />
+          <AutomatedFxField tail="duck.depthDb" label="Depth (dB)" value={sidechain.depthDb} {...DUCK_LIMITS.depthDb} step={0.5} disabled={disabled} title="How far this lane drops while the key plays." onCommit={(depthDb) => set({ depthDb })} />
+          <AutomatedFxField tail="duck.thresholdDb" label="Threshold (dB)" value={sidechain.thresholdDb} {...DUCK_LIMITS.thresholdDb} step={0.5} disabled={disabled} title="The key lane counts as playing above this peak level." onCommit={(thresholdDb) => set({ thresholdDb })} />
+          <AutomatedFxField tail="duck.attack" label="Attack (ms)" value={sidechain.attack} {...DUCK_LIMITS.attack} step={0.001} scale={1000} disabled={disabled} title="Time to reach the full depth." onCommit={(attack) => set({ attack })} />
+          <AutomatedFxField tail="duck.hold" label="Hold (ms)" value={sidechain.hold} {...DUCK_LIMITS.hold} step={0.001} scale={1000} disabled={disabled} title="Stays down this long after the key stops (bridges pauses between words)." onCommit={(hold) => set({ hold })} />
+          <AutomatedFxField tail="duck.release" label="Release (ms)" value={sidechain.release} {...DUCK_LIMITS.release} step={0.001} scale={1000} disabled={disabled} title="Time to come back up." onCommit={(release) => set({ release })} />
         </div>
       )}
       <p className="inspector-hint">

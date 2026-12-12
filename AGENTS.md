@@ -14,6 +14,7 @@ This is a React 18 + TypeScript Vite app for browser-based clip editing and MP4 
   - `composition/` — the preview composition plan, layout, keys, text.
   - `media/` — decoding, cursors, proxies, stabilization.
   - `interchange/` — OTIO / FCPXML / EDL import and export, timecode, media relinking (see *Timeline interchange*).
+  - `automation/` — the parameter registry, curve model v2 and recording (see *Automation*).
   - `audio/`, `remote/`, `webgpu/`, `wasm/`, `ffmpeg/`, `gpu-chores/` — as named.
   - `workers/` — the typed worker RPC and every `new Worker` (see *Worker RPC*).
   - `utils/` — the few cross-cutting helpers left (CSP, storage keys, workspace layout, math).
@@ -1126,6 +1127,57 @@ sum -> master chain -> output gain (loudness) -> final limiter -> meter -> out
   and carried as 64-bit in C++, so a long programme never wraps an `int`.
 - Not built yet: keyframe automation of bus FX parameters, gate / de-esser on
   clip inserts, sends / aux buses.
+
+## Automation (parameter registry, curve v2, graph editor, recording)
+
+Docs: `docs/automation.md`. One curve model for every keyframed parameter.
+
+- **Registry** (`src/automation/params.ts`): one `AutomatableParam` per
+  parameter (`id`, label, unit, range, default, interpolation, `owner`,
+  `runtime`, `clock`). Clip / title lanes register the existing props; bus
+  params are generated per effect kind, finishing params from
+  `FINISHING_PASS_SPECS` (a new numeric finishing field is automatable with no
+  extra code), transitions from `transitionSlots.ts` (kept apart so eager code
+  does not pull the registry). `paramAccess.ts` reads / writes any lane by id
+  + `ParamTarget`; the Inspector, graph editor, lane row and the `setKeyframes`
+  op all go through it. Storage stays where it was (`Clip.keyframes` /
+  `automation`, `TextOverlay.keyframes`) plus optional `AutomationMap`s on
+  `Track`, `MasterBusSettings`, `FinishingSettings` and `ClipTransition`, keyed
+  `automationKey(paramId, effectId?)`. No schema bump. Removing a bus effect
+  drops its curves (`pruneEffectAutomation`, also on load / save).
+- **Curve v2** (`curve.ts`): `Keyframe.interp` (`hold` / `linear` / `bezier`)
+  + value-space handles (`inT` / `inV` / `outT` / `outV`). **A key without
+  `interp` samples exactly as before** — keep it that way (goldens). Packed
+  layout, shared by TS, C++ (`native/media_engine/src/curve.{h,cpp}`) and WGSL
+  (`webgpu/automationCurve.ts`): 7 doubles per key `[t, v, kind, x1, y1, x2,
+  y2]` for the segment leaving the key; kinds 0 linear, 1 CSS bezier, 2 / 3
+  bell, 4 hold, 5 value bezier. Change all three together; `curve.parity.test.ts`
+  (TS vs WASM, 1e-6) and `e2e/shaders.spec.ts` (TS vs the device) pin them.
+  `compileCurve` caches per array in a `WeakMap` (keyframe arrays are
+  immutable — never mutate one in place) and `sampleKeyframes` never
+  allocates (the 1M-sample benchmark in `curve.test.ts`).
+- **Engine** (`audio/busAutomation.ts` → `MIX_AUTO_STRIDE` rows, mirrored in
+  `mediaEngineLayout.ts`): `BusGraph` samples curves every `kControlFrames` of
+  timeline time and retunes stages in place (click-free, allocation-free).
+  The worklet gets the layout as `automation` and play / seek as `transport`
+  (`bus_graph_set_position`); export calls `mix_bus_session_set_automation`.
+  Preview and export null (`audioFx.automation.test.ts`).
+- **GPU**: finishing is resolved per frame by `resolveFinishingAt` in both
+  compositors (keyed values join the render-cache key); transition
+  `custom0`–`3` curves are uniforms after the static block
+  (`CURVE_KEYS_UNIFORM_OFFSET`, ≤ 16 keys per slot, evaluated in `vs_main`).
+- **UI**: `components/automation/` — `KeyToggle` (◇ / ◆), `AutomatedFxField`
+  (every bus FX / duck field, under `BusAutomationScope`), `BusAutomationLane`
+  (lane header **A**), `GraphEditor` (**Graph** in the timeline tools; SVG,
+  canvas beyond 2000 keys), `FinishingAutomationPanel`. The bus dialogs,
+  lane row and graph editor are lazy (entry chunk budget). View state is
+  `store/automationViewStore.ts` (never serialized).
+- **Recording** (`recording.ts`, `hooks/useAutomationRecorder.ts`): read /
+  write / touch / latch per lane; a pass records on playhead ticks and commits
+  once on stop through `actions/automationActions.ts` →
+  `editorStore.commitProjectEdit` — one undo step per pass, drag or command.
+- Not built: curves on clip inserts / sends / loudness, recording into clip,
+  title or finishing lanes, a ◇ on every individual finishing slider.
 
 ## WebGPU transitions
 

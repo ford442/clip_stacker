@@ -22,6 +22,7 @@ import { NoiseReductionPanel } from './NoiseReductionPanel';
 import { PrimaryColorPanel } from './PrimaryColorPanel';
 import { SecondaryColorPanel } from './SecondaryColorPanel';
 import { SharpenPanel } from './SharpenPanel';
+import { FinishingAutomationPanel } from './automation/FinishingAutomationPanel';
 
 interface Props {
   settings: FinishingSettings;
@@ -52,6 +53,8 @@ export function FinishingPanel({ settings, onChange }: Props) {
       </p>
 
       <FinishingPresetsPanel />
+
+      <FinishingAutomationPanel settings={settings} />
 
       <NoiseReductionPanel
         settings={noise}
