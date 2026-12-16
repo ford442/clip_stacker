@@ -19,6 +19,7 @@ import {
 } from '../../audio/audioBus';
 import { FxNumberField } from './FxNumberField';
 import { AutomatedFxField } from './AutomatedFxField';
+import { DeHumFields, DenoiseFields, DePlosiveFields } from './RestorationFxFields';
 
 /**
  * Edit an ordered bus insert chain (a lane's or the master's): add, reorder,
@@ -36,7 +37,7 @@ export interface BusFxChainEditorProps {
   onChange: (next: BusEffect[] | undefined, coalesce: boolean) => void;
 }
 
-const ADDABLE: BusEffectKind[] = ['eq', 'compressor', 'gate', 'deesser', 'limiter'];
+const ADDABLE: BusEffectKind[] = ['eq', 'compressor', 'gate', 'deesser', 'limiter', 'denoise', 'dehum', 'deplosive'];
 
 export function BusFxChainEditor({ fx, disabled = false, label, onChange }: BusFxChainEditorProps) {
   const chain = fx ?? [];
@@ -198,6 +199,12 @@ function EffectFields({ effect, disabled, onChange }: EffectFieldsProps) {
         </div>
       );
     }
+    case 'denoise':
+      return <DenoiseFields effect={effect} disabled={disabled} onChange={onChange} />;
+    case 'dehum':
+      return <DeHumFields effect={effect} disabled={disabled} onChange={onChange} />;
+    case 'deplosive':
+      return <DePlosiveFields effect={effect} disabled={disabled} onChange={onChange} />;
   }
 }
 

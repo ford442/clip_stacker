@@ -370,3 +370,83 @@ TEST_CASE(warmed_up_bus_session_range_never_allocates) {
   for (float v : taps) CHECK(std::isfinite(v));
   mix_fx_session_destroy(s);
 }
+
+TEST_CASE(restoration_stages_and_voice_duck_never_allocate) {
+  // Lane 0 (dialogue): de-hum, de-plosive, denoiser; lane 1 (music) ducks
+  // under lane 0's voice. RNNoise states come from the pool at build time;
+  // processing, retunes (amount, attenuation, de-hum tuning), meters, AMOUNT
+  // automation and resets touch no allocator.
+  auto make = [](double amount, double limit_db, double hum_hz) {
+    std::vector<double> e;
+    auto add = [&](const std::vector<double>& r) { e.insert(e.end(), r.begin(), r.end()); };
+    add(fx_row(MIX_FX_DEHUM, {{MIX_FX_FREQ, hum_hz}, {MIX_FX_Q, 30}, {MIX_FX_MODE, 6}}));
+    add(fx_row(MIX_FX_DEPLOSIVE, {{MIX_FX_FREQ, 150}, {MIX_FX_THRESHOLD_DB, -24}, {MIX_FX_RATIO, 4},
+                                  {MIX_FX_RANGE_DB, 18}, {MIX_FX_ATTACK, 0.002}, {MIX_FX_RELEASE, 0.08}}));
+    add(fx_row(MIX_FX_DENOISE, {{MIX_FX_AMOUNT, amount}, {MIX_FX_RANGE_DB, limit_db}}));
+    add(fx_row(MIX_FX_DUCKER, {{MIX_FX_KEY, 0}, {MIX_FX_RANGE_DB, 9}, {MIX_FX_THRESHOLD_DB, -40},
+                               {MIX_FX_ATTACK, 0.04}, {MIX_FX_HOLD, 0.15}, {MIX_FX_RELEASE, 0.4},
+                               {MIX_FX_MODE, MIX_DUCK_KEY_VOICE}}));
+    return e;
+  };
+  const std::vector<double> layout = make(1.0, 30.0, 50.0);
+  const std::vector<double> retuned = make(0.6, 18.0, 60.0);
+  const int buses[] = {0, 3, 0, 3, 1, 0};
+  BusGraphHandle* g = bus_graph_create(kRate, 2, layout.data(), 4, buses, 2, 0, 0, 0.0, 0, 0, MIX_BUS_FLAG_METER);
+  CHECK(g != nullptr);
+  if (!g) return;
+  const std::vector<double> rows = {2, MIX_FX_AMOUNT, 0, 2, 0, 1};
+  const std::vector<double> keys = {0, 0.2, MIX_EASING_LINEAR, 0, 0, 1, 1,  //
+                                    3, 1.0, MIX_EASING_LINEAR, 0, 0, 1, 1};
+  CHECK(bus_graph_set_automation(g, rows.data(), 1, keys.data(), 2) == CS_OK);
+  std::vector<float> lanes(static_cast<size_t>(3) * kQuantum * 2);
+  std::vector<float> out(static_cast<size_t>(kQuantum) * 2);
+  double meters[64];
+  long long frame = 0;
+  int failures = 0;
+  const long long n = allocations_in([&] {
+    for (int q = 0; q < 6 * kRate / kQuantum; ++q, frame += kQuantum) {
+      fill_quantum(&lanes, frame);
+      bus_graph_process(g, lanes.data(), out.data(), kQuantum);
+      if (q % 19 == 0) {
+        const std::vector<double>& p = (q / 19) % 2 ? retuned : layout;
+        failures += bus_graph_update(g, p.data(), 4, buses, 2, 0, 0, 0.0, 0, 0) != CS_OK;
+      }
+      if (q % 37 == 0) bus_graph_meters(g, meters, 64);
+      if (q == 1000) {
+        bus_graph_reset(g);
+        failures += bus_graph_set_position(g, 0.25 * kRate) != CS_OK;
+      }
+    }
+  });
+  CHECK(n == 0);
+  CHECK(failures == 0);
+  for (float v : out) CHECK(std::isfinite(v));
+  bus_graph_destroy(g);
+}
+
+TEST_CASE(restoration_session_process_never_allocates_after_create) {
+  std::vector<double> e;
+  auto add = [&](const std::vector<double>& r) { e.insert(e.end(), r.begin(), r.end()); };
+  add(fx_row(MIX_FX_DEHUM, {{MIX_FX_FREQ, 60}, {MIX_FX_Q, 30}, {MIX_FX_MODE, 4}}));
+  add(fx_row(MIX_FX_DECLICK, {{MIX_FX_THRESHOLD_DB, 18}, {MIX_FX_HOLD, 0.002}}));
+  add(fx_row(MIX_FX_DEPLOSIVE, {{MIX_FX_FREQ, 150}}));
+  add(fx_row(MIX_FX_DENOISE, {{MIX_FX_AMOUNT, 1}, {MIX_FX_RANGE_DB, 30}}));
+  RestorationSession* s = restoration_session_create(kRate, 2, e.data(), 4);
+  CHECK(s != nullptr);
+  if (!s) return;
+  std::vector<float> planar(static_cast<size_t>(4096) * 2);
+  int failures = 0;
+  const long long n = allocations_in([&] {
+    for (int chunk = 0; chunk < 40; ++chunk) {
+      for (int i = 0; i < 4096; ++i) {
+        const double t = static_cast<double>(chunk * 4096 + i) / kRate;
+        planar[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2 * kPi * 220 * t));
+        planar[static_cast<size_t>(4096 + i)] = static_cast<float>(0.2 * std::sin(2 * kPi * 330 * t));
+      }
+      failures += restoration_session_process(s, planar.data(), 4096, 2) != CS_OK;
+    }
+  });
+  CHECK(n == 0);
+  CHECK(failures == 0);
+  restoration_session_destroy(s);
+}

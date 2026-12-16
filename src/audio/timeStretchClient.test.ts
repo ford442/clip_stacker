@@ -18,7 +18,11 @@ const WASM_BASE = pathToFileURL(path.resolve(process.cwd(), 'public/wasm') + pat
 function inProcessWorker(): InProcessWorker {
   const worker = new InProcessWorker();
   exposeWorker<TimeStretchProtocol>(
-    { remap: (req, ctx) => timeStretchHandlers.remap({ ...req, baseUrl: WASM_BASE }, ctx) },
+    {
+      remap: (req, ctx) => timeStretchHandlers.remap({ ...req, baseUrl: WASM_BASE }, ctx),
+      restore: (req, ctx) => timeStretchHandlers.restore({ ...req, baseUrl: WASM_BASE }, ctx),
+      analyze: (req, ctx) => timeStretchHandlers.analyze({ ...req, baseUrl: WASM_BASE }, ctx),
+    },
     { scope: worker.scope },
   );
   return worker;

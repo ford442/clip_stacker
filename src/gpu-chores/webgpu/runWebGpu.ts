@@ -89,6 +89,11 @@ export async function runWebGpuJob(
   job: GpuChoreJob,
   reason: string,
 ): Promise<GpuChoreResult> {
+  if (job.op === 'stft_magnitude') {
+    // Loaded on demand: the kernel is only used by the clip spectrogram.
+    const { runStftWebGpuJob } = await import('./stftMagnitude');
+    return runStftWebGpuJob(device, job, reason);
+  }
   const { texture: src, owned } = createSrcTexture(device, job);
   try {
     if (job.op === 'luma_histogram_bt709') {

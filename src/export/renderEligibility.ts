@@ -1,6 +1,7 @@
 import type { Clip, ClipTransition, RenderPlan, TextOverlay } from '../types';
 import { clipHasVolumeAdjustment } from '../audio/audioVolume';
 import { clipAudioEffectsActive } from '../audio/audioEffects';
+import { clipAudioRestorationActive } from '../audio/audioRestoration';
 import { clipHasLoop, clipHasPlaybackRateAdjustment } from '../timeline/playbackRate';
 import { clipIsReversed } from '../timeline/reverseClip';
 import { clipHasRateAutomation } from '../timeline/timeRemap';
@@ -220,6 +221,7 @@ export function remoteConcatBlockers(timelineClips: Clip[], context: RemoteConca
       add('volume / pan / speed automation');
     }
     if (clipAudioEffectsActive(clip.audioEffects)) add('clip audio inserts');
+    if (clipAudioRestorationActive(clip.audioRestoration)) add('audio restoration');
     if (clipHasPlaybackRateAdjustment(clip) || clipHasRateAutomation(clip)) add('speed changes');
     if (clipIsReversed(clip)) add('reversed clips');
     if (clipHasLoop(clip)) add('loops');

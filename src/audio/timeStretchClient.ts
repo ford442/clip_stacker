@@ -1,13 +1,15 @@
 /**
- * Main-thread side of the time-stretch worker. `remapPlanarOffThread` posts
- * the planar source (transferred), the worker runs the chunked WASM session
- * and transfers the output back, so a long clip's stretch never blocks the
- * UI. Without Worker support, or after the worker fails to start, it runs
- * the same code in this realm. Null = use the JS fallback.
+ * Main-thread side of the offline clip DSP worker. `remapPlanarOffThread`
+ * posts the planar source (transferred), the worker runs the chunked WASM
+ * time stretch and transfers the output back; `restorePlanarOffThread` runs a
+ * clip's restoration chain the same way. A long clip never blocks the UI.
+ * Without Worker support, or after the worker fails to start, they run the
+ * same code in this realm. Null = use the fallback (JS stretch / dry audio).
  */
 
 import { getWasmPublicBaseUrl } from '../wasm/emscriptenLoader';
-import { isMediaEngineMixEnabled } from '../wasm/mediaEngine';
+import { isMediaEngineMixEnabled, loadMediaEngineModule } from '../wasm/mediaEngine';
+import { analyzeClipAudio, applyRestorationToPcm, type ClipAudioAnalysis } from '../wasm/mediaEngineRestoration';
 import { wasmRemapPlanar } from '../wasm/timeStretch';
 import { createTimeStretchWorker } from '../workers/workerFactories';
 import { WorkerCrashedError, createWorkerClient, type WorkerClient, type WorkerLike } from '../workers/workerRpc';
@@ -72,6 +74,78 @@ export async function remapPlanarOffThread(job: RemapPlanarJob): Promise<RemapPl
     console.warn('[timeStretch] worker failed; stretching on this thread', err);
     c.terminate();
     return { output: null, input: job.input };
+  }
+}
+
+/**
+ * Restore planar PCM (1 or 2 channels; transferred to the worker and back)
+ * with packed restoration rows. Resolves to the restored planes, or null when
+ * the media engine is unavailable or the worker died with them.
+ */
+export async function restorePlanarOffThread(
+  planes: Float32Array[],
+  sampleRate: number,
+  rows: number[],
+): Promise<Float32Array[] | null> {
+  if (!isMediaEngineMixEnabled()) return null;
+  const c = workerClient();
+  if (!c) {
+    if (!(await loadMediaEngineModule())) return null;
+    return applyRestorationToPcm(planes, sampleRate, rows) ? planes : null;
+  }
+  try {
+    const res = await c.call(
+      'restore',
+      { planes, sampleRate, rows, baseUrl: getWasmPublicBaseUrl() },
+      { transfer: planes.map((plane) => plane.buffer) },
+    );
+    if (res.error) console.warn('[restoration] worker restore failed:', res.error);
+    return res.applied ? res.planes : null;
+  } catch (err) {
+    if (!(err instanceof WorkerCrashedError)) {
+      console.warn('[restoration] worker failed; restoring on this thread', err);
+      c.terminate();
+    }
+    return null;
+  }
+}
+
+/**
+ * Analyse planar PCM (consumed: transferred to the worker) after restoring it
+ * with `rows`: integrated loudness (optionally dialogue only) and the mains
+ * hum. Null when the media engine is unavailable or the worker died.
+ */
+export async function analyzeClipAudioOffThread(
+  planes: Float32Array[],
+  sampleRate: number,
+  rows: number[],
+  options: { dialogueOnly?: boolean; hum?: boolean },
+): Promise<ClipAudioAnalysis | null> {
+  if (!isMediaEngineMixEnabled()) return null;
+  const c = workerClient();
+  if (!c) {
+    if (!(await loadMediaEngineModule())) return null;
+    if (rows.length > 0 && !applyRestorationToPcm(planes, sampleRate, rows)) return null;
+    return analyzeClipAudio(planes, sampleRate, options);
+  }
+  try {
+    const res = await c.call(
+      'analyze',
+      {
+        planes,
+        sampleRate,
+        rows,
+        dialogueOnly: options.dialogueOnly === true,
+        hum: options.hum === true,
+        baseUrl: getWasmPublicBaseUrl(),
+      },
+      { transfer: planes.map((plane) => plane.buffer) },
+    );
+    if (res.error) console.warn('[restoration] worker analysis failed:', res.error);
+    return res.analysis;
+  } catch (err) {
+    if (!(err instanceof WorkerCrashedError)) c.terminate();
+    return null;
   }
 }
 

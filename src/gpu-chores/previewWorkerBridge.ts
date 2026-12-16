@@ -5,7 +5,8 @@ import type { GpuChoreJobSpec, GpuChoreResult } from './types';
  * adopted `GPUDevice`. Chores never call `requestDevice()`.
  */
 export interface PreviewWorkerChoresRunner {
-  runJobs(jobs: GpuChoreJobSpec[], source: ImageBitmap): Promise<GpuChoreResult[]>;
+  /** `source` is transferred; a job without one (stft_magnitude) carries its own samples. */
+  runJobs(jobs: GpuChoreJobSpec[], source?: ImageBitmap): Promise<GpuChoreResult[]>;
 }
 
 let runner: PreviewWorkerChoresRunner | null = null;
@@ -24,7 +25,7 @@ export function isPreviewWorkerChoresAvailable(): boolean {
 
 export async function runPreviewWorkerJobs(
   jobs: GpuChoreJobSpec[],
-  source: ImageBitmap,
+  source?: ImageBitmap,
 ): Promise<GpuChoreResult[]> {
   if (!runner) throw new Error('preview worker chores unavailable');
   return runner.runJobs(jobs, source);

@@ -12,10 +12,18 @@
  * apply (they are part of each clip's sound), but lane / master FX,
  * sidechain ducks, loudness normalization and the limiter do not — EQ and
  * limiting should not change what the speech model hears (`bus: null`).
+ *
+ * The one bus stage it does take over is noise reduction: a clip on a lane
+ * whose chain holds an enabled denoiser is transcribed through RNNoise with
+ * that denoiser's settings (as a clip restoration block, run on the decoded
+ * source — `withLaneDenoise`), since a cleaner signal is what the speech
+ * model is better for. A clip with its own denoise block keeps it.
  */
 
 import type { AutoCaptionScope, Clip, ClipGroup, ClipTransition, Track } from '../types';
 import { buildAudioSchedule } from '../audio/schedule';
+import type { AudioScheduleEntry } from '../audio/scheduleEntry';
+import type { BusDenoiseEffect } from '../audio/audioBus';
 import { computeTotalDuration } from '../timeline/transitions';
 import { getTimelineClips } from '../timeline/timelineClips';
 import { renderTimelineAudioMix } from '../export/webcodecsAudio';
@@ -44,6 +52,31 @@ export interface AutoCaptionAudioInput {
 }
 
 /**
+ * Entries on a lane with an enabled denoiser get that denoiser as a clip
+ * restoration block (unless they already have an enabled one of their own).
+ */
+export function withLaneDenoise(schedule: AudioScheduleEntry[], tracks: readonly Track[]): AudioScheduleEntry[] {
+  const denoisers = new Map<string, BusDenoiseEffect>();
+  for (const track of tracks) {
+    if (track.muted) continue;
+    const effect = track.audioFx?.find((fx): fx is BusDenoiseEffect => fx.kind === 'denoise' && fx.enabled);
+    if (effect) denoisers.set(track.id, effect);
+  }
+  if (denoisers.size === 0) return schedule;
+  return schedule.map((entry) => {
+    const effect = entry.trackId ? denoisers.get(entry.trackId) : undefined;
+    if (!effect || entry.audioRestoration?.denoise?.enabled) return entry;
+    return {
+      ...entry,
+      audioRestoration: {
+        ...entry.audioRestoration,
+        denoise: { enabled: true, amount: effect.amount, reductionDb: effect.reductionDb },
+      },
+    };
+  });
+}
+
+/**
  * Render the audio to transcribe. Throws with a user-facing message when
  * there is nothing audible in scope — the caller turns that into a status
  * line rather than a thrown render.
@@ -52,7 +85,7 @@ export async function renderAutoCaptionAudio(
   input: AutoCaptionAudioInput,
 ): Promise<AutoCaptionAudio> {
   const { clips, groups, transitions, tracks = [], scope, clipId } = input;
-  const schedule = buildAudioSchedule(clips, groups, transitions, tracks);
+  const schedule = withLaneDenoise(buildAudioSchedule(clips, groups, transitions, tracks), tracks);
   if (schedule.length === 0) {
     throw new Error('Nothing on the timeline has audio to transcribe.');
   }

@@ -19,6 +19,14 @@ import { readKeyframe } from './curve';
 import { MAX_CLIP_VOLUME, MIN_CLIP_VOLUME } from '../audio/audioVolume';
 import { COMPRESSOR_LIMITS, DEFAULT_COMPRESSOR, DEFAULT_EQ_BAND, EQ_LIMITS, LIMITER_LIMITS } from '../audio/audioEffects';
 import { DEESSER_LIMITS, DEFAULT_LANE_DUCK, DUCK_LIMITS, GATE_LIMITS, MAX_BUS_EQ_BANDS } from '../audio/audioBus';
+import {
+  DEFAULT_DEHUM,
+  DEFAULT_DENOISE,
+  DEFAULT_DEPLOSIVE,
+  DEHUM_LIMITS,
+  DENOISE_LIMITS,
+  DEPLOSIVE_LIMITS,
+} from '../audio/audioRestoration';
 import { DEFAULT_FINISHING } from '../finishing/finishing';
 import { FINISHING_PASS_SPECS, type FieldSpec } from '../finishing/finishingPresetSpecs';
 import { MAX_CLIP_PLAYBACK_RATE, MIN_CLIP_PLAYBACK_RATE } from '../timeline/playbackRate';
@@ -139,11 +147,12 @@ export type BusEngineField =
   | 'release'
   | 'kneeDb'
   | 'hold'
-  | 'rangeDb';
+  | 'rangeDb'
+  | 'amount';
 
 export interface BusParamSpec {
   /** Effect kind, or `duck` for the lane's sidechain duck. */
-  kind: 'eq' | 'compressor' | 'gate' | 'deesser' | 'limiter' | 'duck';
+  kind: 'eq' | 'compressor' | 'gate' | 'deesser' | 'limiter' | 'denoise' | 'dehum' | 'deplosive' | 'duck';
   /** EQ band index (eq only). */
   band?: number;
   /** The `BusEffect` / `LaneDuckSettings` field. */
@@ -196,6 +205,21 @@ function busParams(scope: 'bus' | 'master'): AutomatableParam[] {
   // The look-ahead is structure (it sets the graph's latency): not automatable.
   add({ kind: 'limiter', field: 'ceilingDb', engineField: 'thresholdDb' }, 'Ceiling', 'dB', range(LIMITER_LIMITS.ceilingDb), -1, 'Limiter');
   add({ kind: 'limiter', field: 'release', engineField: 'release' }, 'Release', 'seconds', range(LIMITER_LIMITS.release), 0.1, 'Limiter');
+  // Restoration: the harmonic count is structure (the notch cascade's length).
+  const n = DENOISE_LIMITS;
+  add({ kind: 'denoise', field: 'amount', engineField: 'amount' }, 'Amount', 'normalized', range(n.amount), DEFAULT_DENOISE.amount, 'Noise reduction');
+  add({ kind: 'denoise', field: 'reductionDb', engineField: 'rangeDb' }, 'Reduction limit', 'dB', range(n.reductionDb), DEFAULT_DENOISE.reductionDb, 'Noise reduction');
+  const h = DEHUM_LIMITS;
+  add({ kind: 'dehum', field: 'frequency', engineField: 'freq' }, 'Mains', 'Hz', range(h.frequency), DEFAULT_DEHUM.frequency, 'De-hum');
+  add({ kind: 'dehum', field: 'q', engineField: 'q' }, 'Q', 'linear', range(h.q), DEFAULT_DEHUM.q, 'De-hum');
+  const p = DEPLOSIVE_LIMITS;
+  const pd = DEFAULT_DEPLOSIVE;
+  add({ kind: 'deplosive', field: 'frequency', engineField: 'freq' }, 'Frequency', 'Hz', range(p.frequency), pd.frequency, 'De-plosive');
+  add({ kind: 'deplosive', field: 'thresholdDb', engineField: 'thresholdDb' }, 'Threshold', 'dB', range(p.thresholdDb), pd.thresholdDb, 'De-plosive');
+  add({ kind: 'deplosive', field: 'ratio', engineField: 'ratio' }, 'Ratio', 'linear', range(p.ratio), pd.ratio, 'De-plosive');
+  add({ kind: 'deplosive', field: 'rangeDb', engineField: 'rangeDb' }, 'Range', 'dB', range(p.rangeDb), pd.rangeDb, 'De-plosive');
+  add({ kind: 'deplosive', field: 'attack', engineField: 'attack' }, 'Attack', 'seconds', range(p.attack), pd.attack, 'De-plosive');
+  add({ kind: 'deplosive', field: 'release', engineField: 'release' }, 'Release', 'seconds', range(p.release), pd.release, 'De-plosive');
   if (scope === 'bus') {
     const k = DUCK_LIMITS;
     const def = DEFAULT_LANE_DUCK;

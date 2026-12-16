@@ -30,12 +30,15 @@ describe('lazy panels', () => {
       'CaptionsPanel',
       'ExportStemsDialog',
       'GraphEditor',
+      'InspectorClipRestorationSection',
       'InspectorExportTab',
       'IntercutModal',
       'LaneFxDialog',
+      'LoudnessMatchPanel',
       'MasterBusDialog',
       'RelinkMediaDialog',
       'RenderFailurePanel',
+      'SpectrogramView',
     ]);
   });
 

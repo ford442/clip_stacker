@@ -1,3 +1,20 @@
+# RNNoise (native/third_party/rnnoise, BSD-3): the bridge compiles in place of
+# upstream's denoise.c (it includes it); the rest is upstream, untouched.
+set(RNNOISE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/rnnoise")
+set(RNNOISE_SOURCES
+  ${RNNOISE_DIR}/bridge/rnnoise_bridge.c
+  ${RNNOISE_DIR}/src/rnn.c
+  ${RNNOISE_DIR}/src/rnn_data.c
+  ${RNNOISE_DIR}/src/pitch.c
+  ${RNNOISE_DIR}/src/celt_lpc.c
+  ${RNNOISE_DIR}/src/kiss_fft.c
+)
+set(RNNOISE_INCLUDES "${RNNOISE_DIR}/bridge" "${RNNOISE_DIR}/include")
+# Vendored code stays untouched: silence the nits our -Wall -Wextra -Werror
+# finds in it (clang flags two null-pointer stores rnn.c never reaches).
+set_source_files_properties(${RNNOISE_SOURCES} PROPERTIES COMPILE_OPTIONS
+  "$<$<C_COMPILER_ID:Clang>:-Wno-null-dereference>;-Wno-unused-parameter;-Wno-sign-compare;-Wno-unused-function")
+
 # The bus DSP on its own: what the preview's AudioWorklet runs
 # (media_engine_fx.wasm) and a subset of the full module.
 set(MEDIA_ENGINE_FX_SOURCES
@@ -8,17 +25,23 @@ set(MEDIA_ENGINE_FX_SOURCES
   src/fx/limiter.cpp
   src/fx/loudness.cpp
   src/fx/bus.cpp
+  src/fx/denoise.cpp
+  src/fx/dehum.cpp
+  src/fx/deplosive.cpp
+  ${RNNOISE_SOURCES}
 )
 
 set(MEDIA_ENGINE_DSP_SOURCES
   ${MEDIA_ENGINE_FX_SOURCES}
   src/audio_mix.cpp
   src/time_stretch.cpp
+  src/fx/declick.cpp
+  src/fx/restoration.cpp
 )
 
 if(CLIP_STACKER_HOST_TESTS)
   add_library(media_engine_dsp STATIC ${MEDIA_ENGINE_DSP_SOURCES})
-  target_include_directories(media_engine_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_include_directories(media_engine_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" ${RNNOISE_INCLUDES})
   clip_stacker_host_target(media_engine_dsp)
   # Writes src/fx/true_peak_taps.inc (scripts/gen-true-peak-taps.sh).
   add_executable(gen_true_peak_taps tools/gen_true_peak_taps.cpp)
@@ -32,6 +55,7 @@ endif()
 add_executable(media_engine ${MEDIA_ENGINE_DSP_SOURCES})
 target_include_directories(media_engine PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  ${RNNOISE_INCLUDES}
 )
 
 clip_stacker_wasm_module(media_engine
@@ -63,6 +87,15 @@ clip_stacker_wasm_module(media_engine
     _time_stretch_session_process
     _time_stretch_session_hop
     _time_stretch_session_destroy
+    _restoration_session_create
+    _restoration_session_latency
+    _restoration_session_process
+    _restoration_session_destroy
+    _hum_detect
+    _voice_detector_create
+    _voice_detector_process
+    _voice_detector_destroy
+    _spectrum_power_db
 )
 
 # AudioWorkletGlobalScope has no fetch / importScripts, so the worklet gets a
@@ -71,6 +104,7 @@ clip_stacker_wasm_module(media_engine
 add_executable(media_engine_fx ${MEDIA_ENGINE_FX_SOURCES})
 target_include_directories(media_engine_fx PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  ${RNNOISE_INCLUDES}
 )
 
 # emmalloc: the worklet allocates only when a graph is built (never per

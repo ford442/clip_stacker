@@ -1050,7 +1050,8 @@ sum -> master chain -> output gain (loudness) -> final limiter -> meter -> out
 
 - **Model** (`src/audio/audioBus.ts`, pure): `Track.audioFx` (ordered
   `BusEffect[]`: EQ ≤ 8 bands incl. low-pass, compressor, gate, de-esser,
-  true-peak limiter; ≤ 8 effects), `Track.duck` (absent = the legacy
+  true-peak limiter, and the restoration kinds — see *Audio restoration*;
+  ≤ 8 effects), `Track.duck` (absent = the legacy
   `BED_DUCK_LINEAR` step on audio lanes, `'off'`, or a sidechain duck under
   another lane), `Project.masterBus` (`fx`, `loudness` target). All optional:
   no schema bump; coerced on load (malformed effects dropped, fields
@@ -1062,8 +1063,8 @@ sum -> master chain -> output gain (loudness) -> final limiter -> meter -> out
   order, frame by frame); a missing / self / cyclic key drops that duck. Text
   lanes are not buses. Entries route by `AudioScheduleEntry.trackId`.
 - **Engine rows** (`audio_mix.h`, mirrored in `mediaEngineLayout.ts`):
-  `MIX_FX_STRIDE` 13 (adds HOLD, RANGE_DB, KEY), kinds 7–10 (low-pass, gate,
-  de-esser, ducker), `MIX_BUS_STRIDE` 3 (first row, row count, flags),
+  `MIX_FX_STRIDE` 15 (adds HOLD, RANGE_DB, KEY, AMOUNT, MODE), kinds 7–10
+  (low-pass, gate, de-esser, ducker), 11–14 (restoration), `MIX_BUS_STRIDE` 3 (first row, row count, flags),
   `MIX_ENTRY_FX_BUS`. A ducker row in a lane's range runs after the chain and
   delay compensation.
 - **Output taps (stems)**: `MIX_BUS_TAP` on a lane row (and
@@ -1091,7 +1092,8 @@ sum -> master chain -> output gain (loudness) -> final limiter -> meter -> out
   gain plus a true-peak limiter at the target's ceiling (it replaces
   `ExportSettings.masterLimiter`). `RenderPlan.audioFx` (`engine` /
   `offline-fallback` / `none`) and `RenderPlan.loudness` report what ran.
-  OfflineAudioContext fallback mixes dry. Auto-caption audio stays pre-bus.
+  OfflineAudioContext fallback mixes dry. Auto-caption audio stays pre-bus,
+  except that a lane's denoiser is applied to its clips (`withLaneDenoise`).
 - **Preview** (`src/playback/busRouting.ts`, `src/wasm/audioFx.ts`,
   `public/worklets/audio-fx-processor.js`): each lane sums into one input of
   a bus-graph `AudioWorkletNode` (inputs = lanes + direct, ≤ 32); the main
@@ -1127,6 +1129,58 @@ sum -> master chain -> output gain (loudness) -> final limiter -> meter -> out
   and carried as 64-bit in C++, so a long programme never wraps an `int`.
 - Not built yet: keyframe automation of bus FX parameters, gate / de-esser on
   clip inserts, sends / aux buses.
+
+## Audio restoration (media engine: RNNoise, de-hum, de-plosive, de-click)
+
+Repair DSP lives in the engine, not in FFmpeg filters, so the preview hears
+what export writes. `native/media_engine/README.md` has the DSP and
+`include/restoration.h` the C API.
+
+- **Kinds** (`MIX_FX_*`, mirrored in `mediaEngineLayout.ts`): 11 `DENOISE`
+  (RNNoise v0.1.1, `native/third_party/rnnoise`, BSD-3, upstream files
+  unmodified + `bridge/`), 12 `DEHUM` (mains notches + ≤ 8 harmonics),
+  13 `DEPLOSIVE` (adaptive low cut), 14 `DECLICK` (Burg AR(32) +
+  least-squares interpolation; clip-only, offline). The row grew AMOUNT and
+  MODE (`MIX_FX_STRIDE` 15); append fields, never reorder.
+- **Lane / master buses** take denoise, de-hum and de-plosive like any bus
+  effect (`audioBus.ts`, `RestorationFxFields`), automatable through the
+  registry. The denoiser is `DENOISE_LATENCY_FRAMES` (960) late — the FIFO
+  plus RNNoise's own overlap-add — and the graph's delay compensation covers
+  it. Stereo: the network runs on mid, the same gains go to side. RNNoise
+  states are pooled (`rnnoise_states_are_pooled_across_graph_builds`), so
+  `bus_graph_process` stays allocation-free (`rt_safety_tests`).
+- **Clip restoration** (`Clip.audioRestoration`, `audio/audioRestoration.ts`)
+  is an offline **source-domain** pass, not an insert: the decoded buffer is
+  restored in the offline DSP worker (`timeStretch.worker.ts`'s `restore`,
+  `restoration_session_*`) and cached by `RestoredAudioCache` under the
+  remap cache's `source()`, so preview, premix, stems and the
+  OfflineAudioContext fallback all hear the restored audio, and time remap
+  runs on it. Its key is `restorationSignature`; an absent or all-off block
+  is the original buffer (no schema bump). `?no_media_engine` bypasses it
+  everywhere. UI: Inspector → *Restoration* (`InspectorClipRestorationSection`,
+  **Detect mains** = `hum_detect`), one undo step per debounced edit.
+- **Voice** — RNNoise's per-hop voice probability (`voice_detector_*`,
+  `voiceProbabilities`). A ducker row with `MODE` = `MIX_DUCK_KEY_VOICE`
+  (`Track.duck.keyMode: 'voice'`, *Key on* in the duck picker) ducks only
+  while the key lane's 400 ms mean probability is ≥ 0.5, with a 0.2 s
+  look-ahead added to the graph, so knocks and beeps do not duck the bed.
+- **Match loudness** (Library panel `LoudnessMatchPanel` →
+  `actions/audioRestorationActions.ts` `matchClipLoudness`): measures each
+  clip's trim window, post-restoration and pre-volume, with the BS.1770 meter
+  in the worker (`analyze`), optionally gated to hops with voice ≥
+  `DIALOGUE_VOICE_PROBABILITY`, and sets `Clip.volume` (0–2) in one
+  `commitProjectEdit`. Locked lanes, volume automation and silent clips are
+  skipped with a reason.
+- **Spectrogram** — gpu-chores `stft_magnitude` (`docs/gpu-chores.md`):
+  2048-point radix-2 in workgroup memory, f32 dB readback, CPU golden and
+  kiss_fft parity (`e2e/shaders.spec.ts`). `components/audio/SpectrogramView.tsx`
+  (lazy, under the Restoration section) shows before / after on a shared
+  scale. A lane spectrogram is not built.
+- **Size** — RNNoise's weights are most of both modules (`media_engine` ~158 KB,
+  `media_engine_fx` ~137 KB gzip, budget 200 KB); a new model or kind must be
+  measured against the budget, not raise it.
+- RNNoise is trained at 48 kHz (the engine's rate); it reads synthetic white
+  noise as part voice, so unit tests use brown / pink noise.
 
 ## Automation (parameter registry, curve v2, graph editor, recording)
 
@@ -1343,7 +1397,7 @@ TypedArray image chores for clip import and library UX — luminance histogram, 
 ### Layout
 
 - `src/gpu-chores/` — local stub of the shared `runJob({ op, prefer: 'auto' })` API
-- Kernels: `luma_histogram_bt709` (256-bin Rec.709, Chromashift-compatible), `vectorscope_uv` (128² Rec.709 CbCr scatter, CPU golden in `cpu/vectorscope.ts`), `downsample_2d` (bilinear thumbs), `separable_blur` (UI soft masks)
+- Kernels: `luma_histogram_bt709` (256-bin Rec.709, Chromashift-compatible), `vectorscope_uv` (128² Rec.709 CbCr scatter, CPU golden in `cpu/vectorscope.ts`), `downsample_2d` (bilinear thumbs), `separable_blur` (UI soft masks), `stft_magnitude` (audio spectrogram: mono samples + hop → f32 dB rows; see *Audio restoration*)
 - Backend order: adopt the **existing** preview `GPUDevice` (never `requestDevice()` from chores). If that device lives in the OffscreenCanvas preview worker, main thread posts an `ImageBitmap` (`chore-jobs`) and reads back aggregates only. Then chores Worker (TS golden) → main-thread TS. WebGL2 is not used (one GPU API per working set).
 - Break-even: GPU only at ≥ 1 megapixel (`prefer: 'auto'`); `vectorscope_uv` shares the histogram threshold (one atomic add per pixel, ≤ 64 KiB readback). Small stills stay CPU. Kill switch: `?no_gpu_compute`.
 - `GpuChoreJob.texture` passes an **already-resident** `GPUTexture` (the preview scopes' copy of the composed frame) instead of uploading pixels. WebGPU-only, borrowed — `runWebGpuJob` never destroys a caller-supplied texture.

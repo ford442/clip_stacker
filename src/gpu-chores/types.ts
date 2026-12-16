@@ -9,7 +9,8 @@ export type GpuChoreOp =
   | 'luma_histogram_bt709'
   | 'vectorscope_uv'
   | 'downsample_2d'
-  | 'separable_blur';
+  | 'separable_blur'
+  | 'stft_magnitude';
 
 /** Caller hint. `auto` applies documented break-even thresholds. */
 export type GpuChorePrefer = 'auto' | 'webgpu' | 'wasm' | 'cpu';
@@ -55,12 +56,19 @@ export interface GpuChoreJob {
    * WebGPU path never destroys it. WebGPU-only; ignored by CPU/worker backends.
    */
   texture?: GPUTexture | undefined;
+  /**
+   * stft_magnitude: mono PCM. `width` is the number of spectra (2048-point,
+   * one every `hop` samples) and `height` is `STFT_BINS`.
+   */
+  samples?: Float32Array | undefined;
+  /** stft_magnitude: samples between spectra (≥ 1). */
+  hop?: number | undefined;
 }
 
 /** Job fields that can be posted to the preview worker (bitmap transferred separately). */
 export type GpuChoreJobSpec = Pick<
   GpuChoreJob,
-  'op' | 'prefer' | 'width' | 'height' | 'outWidth' | 'outHeight' | 'radius' | 'binSize'
+  'op' | 'prefer' | 'width' | 'height' | 'outWidth' | 'outHeight' | 'radius' | 'binSize' | 'samples' | 'hop'
 >;
 
 export interface GpuChoreResult {
@@ -73,6 +81,8 @@ export interface GpuChoreResult {
   vectorscope?: Uint32Array;
   /** Bin grid edge length the vectorscope was computed at. */
   binSize?: number;
+  /** stft_magnitude: `width × STFT_BINS` power values in dB, spectrum-major. */
+  spectrogram?: Float32Array;
   /** RGBA8 output (downsample / blur). */
   pixels?: Uint8ClampedArray;
   width?: number;

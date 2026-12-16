@@ -97,6 +97,7 @@ function choreTransferList(results: GpuChoreResult[]): Transferable[] {
     if (result.histogram) transfer.push(result.histogram.buffer);
     if (result.vectorscope) transfer.push(result.vectorscope.buffer);
     if (result.pixels) transfer.push(result.pixels.buffer);
+    if (result.spectrogram) transfer.push(result.spectrogram.buffer);
   }
   return transfer;
 }

@@ -252,6 +252,12 @@ export interface Clip {
    * the media-engine C++ on both the export premix and the preview buffers.
    */
   audioEffects?: import('../audio/audioEffects').ClipAudioEffects;
+  /**
+   * Restoration (de-click, de-hum, de-plosive, noise reduction): an offline
+   * media-engine pass over the decoded source, before every other audio
+   * stage, that preview and export both read (`restoredAudioCache.ts`).
+   */
+  audioRestoration?: import('../audio/audioRestoration').ClipAudioRestoration;
   /** Optional per-property keyframe animation (local clip time in seconds). */
   keyframes?: ClipKeyframes | undefined;
   /** True when the source is a still image (Ken Burns / UV keyframes). */
@@ -384,6 +390,8 @@ export interface SerializedClip {
   automation?: ClipAutomation;
   /** Insert effects; omitted when the clip has none (old projects load dry). */
   audioEffects?: import('../audio/audioEffects').ClipAudioEffects;
+  /** Restoration chain; omitted when the clip has none. */
+  audioRestoration?: import('../audio/audioRestoration').ClipAudioRestoration;
   keyframes?: ClipKeyframes;
   stillImage?: boolean;
   /** Beat onset times in seconds (source media), from audio analysis. */

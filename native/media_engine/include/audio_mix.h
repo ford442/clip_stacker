@@ -90,7 +90,7 @@ enum {
 enum {
   /** Effect row (absolute index into `effects`). */
   MIX_AUTO_ROW = 0,
-  /** The `MIX_FX_*` field it drives: FREQ, GAIN_DB, Q, THRESHOLD_DB, RATIO, ATTACK, RELEASE, KNEE_DB, HOLD or RANGE_DB. */
+  /** The `MIX_FX_*` field it drives: FREQ, GAIN_DB, Q, THRESHOLD_DB, RATIO, ATTACK, RELEASE, KNEE_DB, HOLD, RANGE_DB or AMOUNT. */
   MIX_AUTO_FIELD = 1,
   MIX_AUTO_KEY_FIRST = 2,
   MIX_AUTO_KEY_COUNT = 3,
@@ -123,7 +123,7 @@ enum {
 };
 
 /**
- * Packed effect block: thirteen doubles. Fields a kind does not use are
+ * Packed effect block: fifteen doubles. Fields a kind does not use are
  * ignored.
  *
  *   EQ (peaking / shelves / high-pass / low-pass): FREQ (Hz), GAIN_DB, Q.
@@ -137,7 +137,19 @@ enum {
  *     reduction), ATTACK / RELEASE.
  *   Ducker (lane buses only): KEY (bus index of the sidechain lane; must be
  *     packed before the ducked lane), RANGE_DB as the depth, THRESHOLD_DB on
- *     the key, ATTACK / HOLD / RELEASE.
+ *     the key, ATTACK / HOLD / RELEASE, MODE as the key mode
+ *     (`MIX_DUCK_KEY_*`: the key's level, or its level while RNNoise hears
+ *     voice in it).
+ *   Denoise (RNNoise): AMOUNT (0..1 wet mix), RANGE_DB (attenuation limit).
+ *     Delays by `MIX_FX_DENOISE_LATENCY` frames.
+ *   De-hum: FREQ (mains fundamental, 40..70 Hz), Q (each notch), MODE
+ *     (harmonics notched, 1..8).
+ *   De-plosive: FREQ (detection split and the cut's highest corner,
+ *     40..300 Hz; the corner follows the pop below it), THRESHOLD_DB
+ *     (low-band burst), RATIO, RANGE_DB (most cut), ATTACK / RELEASE.
+ *   De-click (clip restoration only): THRESHOLD_DB (detection, dB over the
+ *     LPC error's robust level, 6..40, default 18), HOLD (longest click
+ *     repaired, 0.0001..0.004 s, default 0.002).
  */
 enum {
   MIX_FX_KIND = 0,
@@ -154,7 +166,11 @@ enum {
   MIX_FX_HOLD = 10,
   MIX_FX_RANGE_DB = 11,
   MIX_FX_KEY = 12,
-  MIX_FX_STRIDE = 13,
+  /** Wet share 0..1 (denoise). */
+  MIX_FX_AMOUNT = 13,
+  /** A kind's integer option: the ducker's key mode, de-hum's harmonic count. */
+  MIX_FX_MODE = 14,
+  MIX_FX_STRIDE = 15,
 };
 
 /** `MIX_FX_KIND` codes. Unknown kinds are skipped. */
@@ -173,6 +189,29 @@ enum {
   MIX_FX_DEESSER = 9,
   /** Lane buses only: sidechain duck keyed by another lane. */
   MIX_FX_DUCKER = 10,
+  /** Buses and clip restoration: RNNoise noise suppression. */
+  MIX_FX_DENOISE = 11,
+  /** Buses and clip restoration: mains-hum notch cascade. */
+  MIX_FX_DEHUM = 12,
+  /** Buses and clip restoration: dynamic low cut for plosive pops. */
+  MIX_FX_DEPLOSIVE = 13,
+  /** Clip restoration only: LPC click detection and interpolation. */
+  MIX_FX_DECLICK = 14,
+};
+
+/** Ducker `MIX_FX_MODE`. */
+enum {
+  /** Key on while the key lane's peak is over the threshold. */
+  MIX_DUCK_KEY_LEVEL = 0,
+  /** Key on while it is over the threshold and its voice probability is at least 0.5. */
+  MIX_DUCK_KEY_VOICE = 1,
+};
+
+enum {
+  /** Denoiser delay (frames): RNNoise's 480-frame hop to fill plus its overlap-add. */
+  MIX_FX_DENOISE_LATENCY = 960,
+  /** Frames per voice-probability reading (`voice_detector_process`). */
+  MIX_VOICE_HOP_FRAMES = 480,
 };
 
 enum {
@@ -579,6 +618,63 @@ MixInsertChain* insert_chain_create(double design_sample_rate, const double* eff
 int insert_chain_process(MixInsertChain* chain, float* planar, int frames, int channels);
 
 void insert_chain_destroy(MixInsertChain* chain);
+
+/**
+ * Clip restoration: the de-click, de-hum, de-plosive and denoise rows of
+ * `effects` (`effect_count * MIX_FX_STRIDE` doubles, copied; other kinds are
+ * ignored), in row order, over a clip's decoded PCM. Offline: the chain
+ * buffers `restoration_session_latency` frames (the de-clicker's block and
+ * the denoiser's hop), so callers feed that many frames of silence after the
+ * clip and drop as many from the front. Null on bad arguments or OOM.
+ */
+typedef struct RestorationSession RestorationSession;
+
+RestorationSession* restoration_session_create(double sample_rate, int channels, const double* effects,
+                                               int effect_count);
+
+int restoration_session_latency(const RestorationSession* session);
+
+/**
+ * Process `frames` frames in place (`channels` planes of `frames` floats, the
+ * session's channel count), continuing from the previous call, so any
+ * blocking gives the same samples. Never allocates.
+ */
+int restoration_session_process(RestorationSession* session, float* planar, int frames, int channels);
+
+void restoration_session_destroy(RestorationSession* session);
+
+/**
+ * Mains hum in mono `samples` (a few seconds is plenty): writes up to
+ * `capacity` doubles {fundamental Hz (0 = no hum found), prominence dB} and
+ * returns how many. Allocates (one-shot analysis, not real time).
+ */
+int hum_detect(const float* samples, int frames, double sample_rate, double* out, int capacity);
+
+/**
+ * RNNoise's voice probability, one reading per `MIX_VOICE_HOP_FRAMES` of
+ * input (channels averaged), for dialogue-gated loudness and the
+ * voice-keyed duck's tests. `voice_detector_process` feeds planar frames
+ * and writes a reading per completed hop to `out` (at most `capacity`),
+ * returning how many it wrote. Null on OOM.
+ */
+typedef struct VoiceDetectorHandle VoiceDetectorHandle;
+
+VoiceDetectorHandle* voice_detector_create(void);
+
+int voice_detector_process(VoiceDetectorHandle* detector, const float* planar, int frames, int channels, float* out,
+                           int capacity);
+
+void voice_detector_destroy(VoiceDetectorHandle* detector);
+
+/**
+ * Hann-windowed power spectra through kiss_fft, in dB (10 log10 of |X|^2,
+ * the transform unscaled, floored at -200): `fft_size` points (factors of
+ * 2, 3 and 5, at most 32768), one spectrum of `fft_size / 2 + 1` floats every `hop` frames
+ * of mono `samples` that fits whole. The spectrogram's reference values.
+ * Returns the spectra written (at most `capacity` floats in all), or a
+ * negative `cs_status`.
+ */
+int spectrum_power_db(const float* samples, int frames, int fft_size, int hop, float* out, int capacity);
 
 #ifdef __cplusplus
 }

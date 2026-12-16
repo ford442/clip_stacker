@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import type { Track } from '../types';
 import { createBusEffect, type BusEffect, type MasterBusSettings } from '../audio/audioBus';
 import { planBusGraph, type BusGraphPlan } from '../audio/fxGraph';
+import { DENOISE_LATENCY_FRAMES } from '../audio/audioRestoration';
 import { busLayoutMessage } from './audioFx';
 import { collectTapped, worstSumUlps } from './mediaEngineTaps.test.helpers';
 import {
@@ -233,6 +234,64 @@ describe('lane buses: AudioWorklet preview vs export premix', () => {
       }
     }
     expect(fromDry).toBeGreaterThan(0.1);
+  }, 60_000);
+
+  it('restoration (de-hum, de-plosive, RNNoise) and a voice-keyed duck null below -90 dBFS', async () => {
+    expect(await loadMediaEngineModule({ baseUrl: WASM_BASE })).not.toBeNull();
+    const tracks = [
+      track('dialogue', 'video', {
+        audioFx: [
+          withParams(createBusEffect('dehum'), { frequency: 60, harmonics: 6 }),
+          withParams(createBusEffect('deplosive'), { thresholdDb: -30 }),
+          withParams(createBusEffect('denoise'), { amount: 0.9, reductionDb: 24 }),
+        ],
+      }),
+      track('music', 'audio', {
+        duck: {
+          sourceTrackId: 'dialogue',
+          keyMode: 'voice',
+          depthDb: 9,
+          thresholdDb: -38,
+          attack: 0.04,
+          hold: 0.15,
+          release: 0.4,
+        },
+      }),
+    ];
+    const masterBus: MasterBusSettings = { fx: [withParams(createBusEffect('denoise'), { amount: 0.3 })] };
+    const plan = planBusGraph(tracks, masterBus);
+    expect(plan.ducks).toEqual([{ trackId: 'music', keyTrackId: 'dialogue' }]);
+    const seconds = 6;
+    const frames = seconds * RATE;
+    const lanes = [laneSignal(seconds, 0.6, 1, true), laneSignal(seconds, 0.5, 2)];
+
+    const exported = await exportMix(plan, lanes, frames);
+    const { proc, latency } = await startProcessor(plan);
+    // Two denoisers in series (lane, then master) at least.
+    expect(latency).toBeGreaterThanOrEqual(2 * DENOISE_LATENCY_FRAMES);
+    const padded = lanes.map((lane) =>
+      lane.map((plane) => {
+        const p = new Float32Array(frames + latency);
+        p.set(plane);
+        return p;
+      }),
+    );
+    const previewed = runProcessor(proc, padded, frames + latency);
+
+    let worst = 0;
+    let energy = 0;
+    let fromDry = 0;
+    for (let c = 0; c < 2; c++) {
+      for (let i = 0; i < frames; i++) {
+        worst = Math.max(worst, Math.abs(exported[c]![i]! - previewed[c]![i + latency]!));
+        energy += exported[c]![i]! ** 2;
+        const dry = i >= latency ? lanes[0]![c]![i - latency]! + lanes[1]![c]![i - latency]! : 0;
+        fromDry = Math.max(fromDry, Math.abs(exported[c]![i]! - dry));
+      }
+    }
+    expect(energy).toBeGreaterThan(100);
+    expect(20 * Math.log10(Math.max(worst, 1e-30))).toBeLessThan(-90);
+    expect(fromDry).toBeGreaterThan(0.05);
   }, 60_000);
 
   it('export stems sum to the master, which still nulls against the (untapped) worklet', async () => {

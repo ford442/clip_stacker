@@ -61,6 +61,25 @@ describe("project - Serialize/Apply Roundtrip", () => {
     expect(loaded.clips[0]!.audioEffects).toBeUndefined();
   });
 
+  it("should roundtrip clip audio restoration and coerce a tampered chain", async () => {
+    const audioRestoration = {
+      declick: { enabled: true, thresholdDb: 20, longestMs: 1.5 },
+      dehum: { enabled: false, frequency: 59.97, q: 40, harmonics: 6 },
+      denoise: { enabled: true, amount: 0.8, reductionDb: 24 },
+    };
+    const clips = [{ ...createTestClip("a", 5, "Clip A"), audioRestoration }, createTestClip("b", 3, "Clip B")];
+    const serialized = serializeProject(createProjectSnapshot({ clips }));
+    expect(serialized.clips[0]!.audioRestoration).toEqual(audioRestoration);
+    expect(serialized.clips[1]!.audioRestoration).toBeUndefined();
+    const result = await applyProjectData(serialized, clips);
+    expect(result.clips[0]!.audioRestoration).toEqual(audioRestoration);
+
+    const tampered = structuredClone(serialized);
+    (tampered.clips[0] as { audioRestoration: unknown }).audioRestoration = { denoise: { amount: 9 }, dehum: "junk" };
+    const loaded = await applyProjectData(tampered, clips);
+    expect(loaded.clips[0]!.audioRestoration).toEqual({ denoise: { enabled: true, amount: 1, reductionDb: 30 } });
+  });
+
   it("should roundtrip a custom WGSL transition and its params", async () => {
     const clips = [createTestClip("a", 5, "Clip A"), createTestClip("b", 3, "Clip B")];
     const expression = "mix(sampleTo(uv), sampleFrom(uv), u.progress * u.custom0)";

@@ -5,6 +5,7 @@
 
 import { rasterizeBitmapToRgba } from '../rasterize';
 import { runCpuJob } from '../cpu/runCpuJob';
+import { stftCpuJob } from '../cpu/stftMagnitude';
 import type { GpuChoreJob, GpuChoreJobSpec, GpuChoreResult } from '../types';
 import { exposeWorker, withTransfer } from '../../workers/workerRpc';
 
@@ -20,6 +21,7 @@ function resultTransferList(results: GpuChoreResult[]): Transferable[] {
   for (const result of results) {
     if (result.histogram) transfer.push(result.histogram.buffer);
     if (result.pixels) transfer.push(result.pixels.buffer);
+    if (result.spectrogram) transfer.push(result.spectrogram.buffer);
   }
   return transfer;
 }
@@ -41,7 +43,10 @@ function runSpecsOnPixels(
 
 exposeWorker<GpuChoresProtocol>({
   job: (job) => {
-    const cpu = runCpuJob(job, 'chores worker (TS golden)');
+    const cpu =
+      job.op === 'stft_magnitude'
+        ? stftCpuJob(job, 'chores worker (TS golden)')
+        : runCpuJob(job, 'chores worker (TS golden)');
     const result: GpuChoreResult = { ...cpu, backend: 'wasm', reason: cpu.reason };
     return withTransfer(result, resultTransferList([result]));
   },

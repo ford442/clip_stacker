@@ -296,6 +296,14 @@
   overflow-wrap: anywhere;
 }
 
+.loudness-match-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+}
+
 .sequences-actions {
   display: flex;
   flex-wrap: wrap;

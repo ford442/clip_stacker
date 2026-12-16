@@ -21,11 +21,20 @@ bool is_eq_kind(double kind) {
          kind == MIX_FX_HIGH_PASS || kind == MIX_FX_LOW_PASS;
 }
 
+/** Kinds that build a chain stage (the ducker is the lane's, the de-clicker offline only). */
+bool is_stage_kind(double kind) {
+  return is_eq_kind(kind) || kind == MIX_FX_COMPRESSOR || kind == MIX_FX_GATE || kind == MIX_FX_DEESSER ||
+         kind == MIX_FX_LIMITER || kind == MIX_FX_DENOISE || kind == MIX_FX_DEHUM || kind == MIX_FX_DEPLOSIVE;
+}
+
 float frame_peak(const float* frame, int channels) {
   float peak = std::fabs(frame[0]);
   if (channels > 1) peak = std::max(peak, std::fabs(frame[1]));
   return peak;
 }
+
+/** Seconds a voice-keyed duck's detector hears ahead of the lanes (half its voice window). */
+constexpr double kVoiceLookahead = 0.2;
 
 double gain_to_reduction_db(float gain) {
   return gain < 1.f && gain > 0.f ? -20.0 * std::log10(static_cast<double>(gain)) : 0.0;
@@ -61,6 +70,12 @@ bool BusChain::walk(const double* rows, int count, const double** ducker, Visit&
     } else if (kind == MIX_FX_LIMITER) {
       // The look-ahead is structure: it sets the chain's latency.
       code = kLimiter + 8LL * Limiter::latency_for(row, sample_rate_);
+    } else if (kind == MIX_FX_DENOISE) {
+      code = kDenoise;
+    } else if (kind == MIX_FX_DEHUM) {
+      code = kDeHum;
+    } else if (kind == MIX_FX_DEPLOSIVE) {
+      code = kDePlosive;
     }
     if (code < 0) continue;
     if (stages >= MIX_BUS_MAX_STAGES) break;
@@ -88,12 +103,21 @@ bool BusChain::build(const double* rows, int count, double sample_rate, int chan
   gates_.clear();
   deessers_.clear();
   limiters_.clear();
+  denoisers_.clear();
+  dehums_.clear();
+  deplosives_.clear();
   latency_ = 0;
   if (!signature(rows, count, &signature_, ducker)) return false;
   const size_t stages = signature_.size();
-  if (!cs::try_reserve(order_, stages) || !cs::try_reserve(biquads_, stages) ||
-      !cs::try_reserve(compressors_, stages) || !cs::try_reserve(gates_, stages) ||
-      !cs::try_reserve(deessers_, stages) || !cs::try_reserve(limiters_, stages)) {
+  // Exactly as many of each kind as the chain holds: a denoiser carries its
+  // FIFOs inline, so reserving `stages` of every kind would waste a lot.
+  size_t of_kind[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (const long long code : signature_) ++of_kind[static_cast<size_t>(code % 8)];
+  if (!cs::try_reserve(order_, stages) || !cs::try_reserve(biquads_, of_kind[kBiquad]) ||
+      !cs::try_reserve(compressors_, of_kind[kCompressor]) || !cs::try_reserve(gates_, of_kind[kGate]) ||
+      !cs::try_reserve(deessers_, of_kind[kDeEsser]) || !cs::try_reserve(limiters_, of_kind[kLimiter]) ||
+      !cs::try_reserve(denoisers_, of_kind[kDenoise]) || !cs::try_reserve(dehums_, of_kind[kDeHum]) ||
+      !cs::try_reserve(deplosives_, of_kind[kDePlosive])) {
     return false;
   }
   for (int i = 0; i < count && order_.size() < stages; ++i) {
@@ -102,13 +126,13 @@ bool BusChain::build(const double* rows, int count, double sample_rate, int chan
     const double kind = row[MIX_FX_KIND];
     if (limiters_only && kind != MIX_FX_LIMITER) continue;
     const size_t before = order_.size();
-    build_stage(row, kind, sample_rate, channels);
+    if (!build_stage(row, kind, sample_rate, channels)) return false;
     if (row_stage && order_.size() > before) row_stage[i] = static_cast<int>(before);
   }
   return true;
 }
 
-void BusChain::build_stage(const double* row, double kind, double sample_rate, int channels) {
+bool BusChain::build_stage(const double* row, double kind, double sample_rate, int channels) {
   if (is_eq_kind(kind)) {
     biquads_.emplace_back();
     biquads_.back().design(row, sample_rate);
@@ -129,11 +153,29 @@ void BusChain::build_stage(const double* row, double kind, double sample_rate, i
     limiters_.emplace_back();
     if (!limiters_.back().design(row, sample_rate, channels)) {
       limiters_.pop_back();
-      return;
+      return true;
     }
     latency_ += limiters_.back().latency();
     order_.push_back({kLimiter, static_cast<int>(limiters_.size()) - 1});
+  } else if (kind == MIX_FX_DENOISE) {
+    // RNNoise states come from the pool (allocated here, at build, never while processing).
+    denoisers_.emplace_back();
+    if (!denoisers_.back().design(row, channels)) {
+      denoisers_.pop_back();
+      return false;
+    }
+    latency_ += Denoiser::kLatency;
+    order_.push_back({kDenoise, static_cast<int>(denoisers_.size()) - 1});
+  } else if (kind == MIX_FX_DEHUM) {
+    dehums_.emplace_back();
+    dehums_.back().design(row, sample_rate);
+    order_.push_back({kDeHum, static_cast<int>(dehums_.size()) - 1});
+  } else if (kind == MIX_FX_DEPLOSIVE) {
+    deplosives_.emplace_back();
+    deplosives_.back().design(row, sample_rate);
+    order_.push_back({kDePlosive, static_cast<int>(deplosives_.size()) - 1});
   }
+  return true;
 }
 
 bool BusChain::matches(const double* rows, int count, const double** ducker) const {
@@ -154,10 +196,7 @@ bool BusChain::retune(const double* rows, int count, const double** ducker) {
     if (row[MIX_FX_ENABLED] == 0.0) continue;
     const double kind = row[MIX_FX_KIND];
     if (kind == MIX_FX_DUCKER || (limiters_only_ && kind != MIX_FX_LIMITER)) continue;
-    if (!is_eq_kind(kind) && kind != MIX_FX_COMPRESSOR && kind != MIX_FX_GATE && kind != MIX_FX_DEESSER &&
-        kind != MIX_FX_LIMITER) {
-      continue;
-    }
+    if (!is_stage_kind(kind)) continue;
     retune_stage(static_cast<int>(stage++), row);
   }
   return true;
@@ -182,6 +221,15 @@ void BusChain::retune_stage(int stage, const double* row) {
     case kLimiter:
       limiters_[s.index].retune(row, sample_rate_);
       break;
+    case kDenoise:
+      denoisers_[s.index].design(row, channels_, true);
+      break;
+    case kDeHum:
+      dehums_[s.index].design(row, sample_rate_, true);
+      break;
+    case kDePlosive:
+      deplosives_[s.index].design(row, sample_rate_, true);
+      break;
   }
 }
 
@@ -191,6 +239,9 @@ void BusChain::reset() {
   for (Gate& g : gates_) g.reset();
   for (DeEsser& d : deessers_) d.reset();
   for (Limiter& l : limiters_) l.reset();
+  for (Denoiser& d : denoisers_) d.reset();
+  for (DeHum& d : dehums_) d.reset();
+  for (DePlosive& d : deplosives_) d.reset();
 }
 
 void BusChain::process(float* frame) {
@@ -217,6 +268,15 @@ void BusChain::process(float* frame) {
       case kLimiter:
         limiters_[s.index].process(frame, frame);
         break;
+      case kDenoise:
+        denoisers_[s.index].process(frame);
+        break;
+      case kDeHum:
+        dehums_[s.index].process(frame, channels_);
+        break;
+      case kDePlosive:
+        deplosives_[s.index].process(frame, channels_);
+        break;
     }
     for (int c = 0; c < channels_; ++c) frame[c] = flush_sample(frame[c]);
   }
@@ -228,6 +288,8 @@ double BusChain::peak_reduction_db() const {
   for (const Gate& g : gates_) db += g.peak_reduction_db();
   for (const DeEsser& d : deessers_) db += d.peak_reduction_db();
   for (const Limiter& l : limiters_) db += gain_to_reduction_db(l.min_gain());
+  for (const Denoiser& d : denoisers_) db += d.peak_reduction_db();
+  for (const DePlosive& d : deplosives_) db += d.peak_reduction_db();
   return db;
 }
 
@@ -236,6 +298,8 @@ void BusChain::restart_peaks() {
   for (Gate& g : gates_) g.restart_peak();
   for (DeEsser& d : deessers_) d.restart_peak();
   for (Limiter& l : limiters_) l.restart_peak();
+  for (Denoiser& d : denoisers_) d.restart_peak();
+  for (DePlosive& d : deplosives_) d.restart_peak();
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +376,7 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
       if (key >= 0.0 && key < static_cast<double>(b)) {
         lane.key = static_cast<int>(key);
         lane.has_duck = lane.duck.design(duck_row, sample_rate);
+        lane.duck_voice = lane.has_duck && duck_row[MIX_FX_MODE] == MIX_DUCK_KEY_VOICE;
         if (lane.has_duck) {
           targets_[static_cast<size_t>((duck_row - l.effects) / MIX_FX_STRIDE)] = {Where::kDuck, b, 0};
         }
@@ -321,12 +386,35 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
     lane_latency_ = std::max(lane_latency_, lane.chain.latency());
   }
   if ((flags & MIX_BUS_FLAG_TAP_DIRECT) != 0) lanes_.back().tap = tap_count_++;
+  // One voice detector per lane a voice-keyed duck listens to, hearing
+  // kVoiceLookahead seconds ahead of the (delayed) lanes it is mixed with:
+  // the duck then asks whether the key was speech for most of the window
+  // centred on the frame, which a knock or a beep never is.
+  voices_.clear();
+  size_t voiced = 0;
+  for (const Lane& lane : lanes_) voiced += lane.duck_voice ? 1 : 0;
+  if (!cs::try_reserve(voices_, voiced)) return CS_ENOMEM;
+  voice_delay_ = voiced > 0 ? static_cast<int>(std::lround(kVoiceLookahead * sample_rate)) : 0;
+  const int window = std::max(1, static_cast<int>(std::lround(2.0 * voice_delay_ / MIX_VOICE_HOP_FRAMES)));
+  for (Lane& lane : lanes_) {
+    if (!lane.duck_voice) continue;
+    Lane& key = lanes_[static_cast<size_t>(lane.key)];
+    if (key.voice >= 0) continue;
+    voices_.emplace_back();
+    if (!voices_.back().init()) return CS_ENOMEM;
+    voices_.back().set_window(window);
+    key.voice = static_cast<int>(voices_.size()) - 1;
+  }
   for (Lane& lane : lanes_) {
     lane.pdc_frames = lane_latency_ - lane.chain.latency();
     const size_t pdc = static_cast<size_t>(lane.pdc_frames) * channels;
     if (!cs::try_reserve(lane.pdc, pdc)) return CS_ENOMEM;
     lane.pdc.assign(pdc, 0.f);
     lane.pdc_pos = 0;
+    const size_t look = static_cast<size_t>(voice_delay_) * channels;
+    if (!cs::try_reserve(lane.look, look)) return CS_ENOMEM;
+    lane.look.assign(look, 0.f);
+    lane.look_pos = 0;
   }
   stage_of.assign(static_cast<size_t>(l.master_count), -1);
   if (!master_.build(l.effects + static_cast<size_t>(l.master_first) * MIX_FX_STRIDE, l.master_count, sample_rate,
@@ -353,7 +441,7 @@ int BusGraph::build(double sample_rate, int channels, const BusLayout& l, int fl
   if (!cs::try_reserve(tap_ring_, ring)) return CS_ENOMEM;
   tap_ring_.assign(ring, 0.f);
   tap_pos_ = 0;
-  latency_ = lane_latency_ + master_.latency() + final_.latency();
+  latency_ = lane_latency_ + voice_delay_ + master_.latency() + final_.latency();
   active_ = any || !master_.empty() || !final_.empty() || output_gain_ != 1.f || meter_on_ || tap_count_ > 0;
   processed_ = 0;
   return CS_OK;
@@ -380,6 +468,8 @@ int BusGraph::retune(const BusLayout& l) {
     if (!lane.chain.matches(lane_rows(b), lane_count_of(b), &duck_row)) return CS_ESTATE;
     const bool duck = duck_row && duck_row[MIX_FX_KEY] >= 0.0 && duck_row[MIX_FX_KEY] < static_cast<double>(b);
     if (duck != lane.has_duck || (duck && static_cast<int>(duck_row[MIX_FX_KEY]) != lane.key)) return CS_ESTATE;
+    // The key mode decides which lanes carry a voice detector: structure.
+    if (duck && (duck_row[MIX_FX_MODE] == MIX_DUCK_KEY_VOICE) != lane.duck_voice) return CS_ESTATE;
     const bool tapped = (l.buses[b * MIX_BUS_STRIDE + MIX_BUS_FLAGS] & MIX_BUS_TAP) != 0;
     if (tapped != (lane.tap >= 0)) return CS_ESTATE;
   }
@@ -416,7 +506,7 @@ namespace {
 bool automatable_field(double field) {
   return field == MIX_FX_FREQ || field == MIX_FX_GAIN_DB || field == MIX_FX_Q || field == MIX_FX_THRESHOLD_DB ||
          field == MIX_FX_RATIO || field == MIX_FX_ATTACK || field == MIX_FX_RELEASE || field == MIX_FX_KNEE_DB ||
-         field == MIX_FX_HOLD || field == MIX_FX_RANGE_DB;
+         field == MIX_FX_HOLD || field == MIX_FX_RANGE_DB || field == MIX_FX_AMOUNT;
 }
 
 bool whole(double v) { return std::isfinite(v) && v == std::floor(v); }
@@ -478,8 +568,10 @@ int BusGraph::set_automation(const double* rows, int row_count, const double* ke
     field.field = static_cast<int>(a[MIX_AUTO_FIELD]);
     field.min = a[MIX_AUTO_MIN];
     field.max = a[MIX_AUTO_MAX];
-    field.delay = target.where == Where::kMaster  ? lane_latency_
-                  : target.where == Where::kFinal ? static_cast<long long>(lane_latency_) + master_.latency()
+    // A voice duck's look-ahead delays the lanes' sum (and so the master) too.
+    const long long lanes = static_cast<long long>(lane_latency_) + voice_delay_;
+    field.delay = target.where == Where::kMaster  ? lanes
+                  : target.where == Where::kFinal ? lanes + master_.latency()
                                                   : 0;
     field.curve = Curve(auto_keys_.data() + static_cast<size_t>(a[MIX_AUTO_KEY_FIRST]) * MIX_KEY_STRIDE,
                         static_cast<int>(a[MIX_AUTO_KEY_COUNT]));
@@ -572,8 +664,22 @@ void BusGraph::run(const float* lanes, float* out, float* taps, int frames) {
         for (int c = 0; c < ch; ++c) std::swap(slot[c], x[c]);
         if (++lane.pdc_pos == lane.pdc_frames) lane.pdc_pos = 0;
       }
+      if (lane.voice >= 0) voices_[static_cast<size_t>(lane.voice)].push(x, ch);
+      if (voice_delay_ > 0) {
+        float* slot = lane.look.data() + static_cast<size_t>(lane.look_pos) * ch;
+        for (int c = 0; c < ch; ++c) std::swap(slot[c], x[c]);
+        if (++lane.look_pos == voice_delay_) lane.look_pos = 0;
+      }
       if (lane.has_duck) {
-        const float g = lane.duck.gain(frame_peak(lane_out_.data() + static_cast<size_t>(lane.key) * ch, ch));
+        float key_peak = frame_peak(lane_out_.data() + static_cast<size_t>(lane.key) * ch, ch);
+        // Voice-keyed: the key counts only while RNNoise hears speech in it
+        // for most of the window around this frame.
+        if (lane.duck_voice &&
+            voices_[static_cast<size_t>(lanes_[static_cast<size_t>(lane.key)].voice)].windowed() <
+                VoiceDetector::kVoiced) {
+          key_peak = 0.f;
+        }
+        const float g = lane.duck.gain(key_peak);
         if (g != 1.f) {
           for (int c = 0; c < ch; ++c) x[c] *= g;
         }
@@ -679,9 +785,12 @@ void BusGraph::reset() {
     lane.chain.reset();
     std::fill(lane.pdc.begin(), lane.pdc.end(), 0.f);
     lane.pdc_pos = 0;
+    std::fill(lane.look.begin(), lane.look.end(), 0.f);
+    lane.look_pos = 0;
     lane.duck.reset();
   }
   std::fill(lane_out_.begin(), lane_out_.end(), 0.f);
+  for (VoiceDetector& v : voices_) v.reset();
   std::fill(tap_ring_.begin(), tap_ring_.end(), 0.f);
   tap_pos_ = 0;
   master_.reset();
