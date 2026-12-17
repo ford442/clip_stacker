@@ -115,7 +115,7 @@ export function createReplaceDeps(): ReplaceDeps {
       const { tracks, clips, transitions } = editorStore.getState();
       return { tracks, clips, transitions };
     },
-    commitEdit: (next) => editorStore.getState().commitEdit(next),
+    commitEdit: (next) => editorStore.getState().commitEdit(next, 'Replace segment'),
     afterSplit: (sourceClip) =>
       editorStore.getState().setClipGroups((groups) => removeClipFromGroups(groups, sourceClip)),
     select: (clipId) => editorStore.getState().setSelectedClipId(clipId),

@@ -125,7 +125,7 @@ function VirtualClipBlockImpl({
 
   const handleSpeedChange = useCallback(
     (automation: ClipAutomation | undefined) => {
-      editorActions.pushHistoryDebounced(`speed-lane:${clip.id}`);
+      editorActions.pushHistoryDebounced(`speed-lane:${clip.id}`, `Edit speed of ${clip.title}`);
       const next = normalizeClipAutomation(automation);
       editorActions.setClips((prev) =>
         prev.map((c) => {
@@ -138,17 +138,17 @@ function VirtualClipBlockImpl({
         }),
       );
     },
-    [clip.id],
+    [clip.id, clip.title],
   );
 
   const handleSyncMarkersChange = useCallback(
     (markers: import('../types').SyncMarker[]) => {
-      editorActions.pushHistoryDebounced(`sync-markers:${clip.id}`);
+      editorActions.pushHistoryDebounced(`sync-markers:${clip.id}`, `Edit sync markers of ${clip.title}`);
       editorActions.setClips((prev) =>
         prev.map((c) => (c.id === clip.id ? { ...c, syncMarkers: markers } : c)),
       );
     },
-    [clip.id],
+    [clip.id, clip.title],
   );
 
   // Touch / swipe-swap state (kept in refs so the memoized component stays pure).

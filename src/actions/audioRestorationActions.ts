@@ -39,7 +39,7 @@ export function setClipAudioRestoration(clipId: string, next: ClipAudioRestorati
   const editor = editorStore.getState();
   if (isClipLocked(editor.tracks, clipId)) return 'That clip’s lane is locked';
   const chain = normalizeClipAudioRestoration(next);
-  editor.pushHistoryDebounced(`audioRestoration:${clipId}`);
+  editor.pushHistoryDebounced(`audioRestoration:${clipId}`, 'Edit restoration');
   editor.setClips((prev) =>
     prev.map((clip) => {
       if (clip.id !== clipId) return clip;
@@ -194,7 +194,7 @@ export async function matchClipLoudness(
       const volume = volumes.get(clip.id);
       return volume === undefined || isClipLocked(editor.tracks, clip.id) ? clip : { ...clip, volume };
     });
-    editorActions.commitProjectEdit({ clips });
+    editorActions.commitProjectEdit({ clips }, { label: 'Match loudness' });
   }
   return results;
 }

@@ -4,7 +4,6 @@ import {
   editorStore,
   editorActions,
   __resetEditorStoreForTests,
-  DEFAULT_DEBOUNCE_MS,
 } from './editorStore';
 import { createDefaultTracks } from '../timeline/trackModel';
 
@@ -98,27 +97,25 @@ describe('editorStore', () => {
     expect(editorStore.getState().redoDepth).toBe(1);
   });
 
-  it('pushHistoryDebounced coalesces rapid edits into a single undo step', () => {
-    vi.useFakeTimers();
-    try {
-      const { setClips, pushHistoryDebounced } = editorStore.getState();
-      setClips([makeClip('a')]);
+  it('pushHistoryDebounced joins the open step for the same group, not for another', () => {
+    const { setClips, pushHistoryDebounced, pushHistory } = editorStore.getState();
+    setClips([makeClip('a')]);
 
-      pushHistoryDebounced('inspector:a');
-      setClips([makeClip('a1')]);
-      pushHistoryDebounced('inspector:a');
-      setClips([makeClip('a2')]);
+    pushHistoryDebounced('inspector:a', 'Edit a');
+    setClips([makeClip('a1')]);
+    pushHistoryDebounced('inspector:a', 'Edit a');
+    setClips([makeClip('a2')]);
 
-      // Only one undo entry captured for the whole burst.
-      expect(editorStore.getState().undoDepth).toBe(1);
+    // Only one undo entry captured for the whole burst.
+    expect(editorStore.getState().undoDepth).toBe(1);
+    expect(editorStore.getState().undoLabel).toBe('Edit a');
 
-      // A later burst after the window closes starts a fresh entry.
-      vi.advanceTimersByTime(DEFAULT_DEBOUNCE_MS + 1);
-      pushHistoryDebounced('inspector:a');
-      expect(editorStore.getState().undoDepth).toBe(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    // Another step in between ends the group's step.
+    pushHistory('Other');
+    setClips([makeClip('b')]);
+    pushHistoryDebounced('inspector:a');
+    setClips([makeClip('b1')]);
+    expect(editorStore.getState().undoDepth).toBe(3);
   });
 
   it('resetHistory revokes master-audio URLs nothing can reach any more', () => {

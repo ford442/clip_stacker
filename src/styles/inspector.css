@@ -606,3 +606,67 @@
   flex: 1 1 8rem;
   accent-color: var(--gold);
 }
+
+/* History tab: one row per undo step, oldest first. */
+.history-panel-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.history-row {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.history-row.current {
+  background: var(--gold-dim);
+  border-color: var(--border-active);
+  color: var(--gold-bright);
+}
+
+.history-row-undone {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.history-row-pending .history-row-label {
+  font-style: italic;
+}
+
+.history-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-row-time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}

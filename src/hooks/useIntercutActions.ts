@@ -113,7 +113,7 @@ export function useIntercutActions({
           audioFadeOut: 0,
         };
 
-        pushHistory();
+        pushHistory("Create intercut clip");
         editorStore.getState().addClip(newClip);
         setSelectedClipId(newClip.id);
         setOutputUrl(null);

@@ -25,6 +25,7 @@ import {
 } from "./hooks/useTextOverlayActions";
 import { useCaptionActions } from "./hooks/useCaptionActions";
 import { useAppKeyboardShortcuts } from "./hooks/useAppKeyboardShortcuts";
+import { useHistoryGestures } from "./hooks/useHistoryGestures";
 import { AppShell } from "./components/AppShell";
 import { renderJobActions } from './store/renderJobStore';
 import { harnessBindings } from './app/harnessBindings';
@@ -90,6 +91,7 @@ export function App() {
     handleRecover,
     handleDiscardRecovery,
   } = useAutoSave({ resetHistory });
+  useHistoryGestures();
 
   const toolbarRef = useRef<{ triggerLoadDialog: () => void }>(null!);
   // Speed (and every other clip edit) replaces `clips`. Re-running the

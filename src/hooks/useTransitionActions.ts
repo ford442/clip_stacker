@@ -26,7 +26,7 @@ export function useTransitionActions({
 
   const handleTransitionUpdate = useCallback(
     (updated: ClipTransition) => {
-      pushHistoryDebounced(`transition:${updated.afterClipIndex}`);
+      pushHistoryDebounced(`transition:${updated.afterClipIndex}`, "Edit transition");
       let previous: ClipTransition | undefined;
       setTransitions((prev) => {
         previous = prev.find(

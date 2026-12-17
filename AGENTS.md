@@ -310,11 +310,9 @@ Format, built-ins and the agent API are documented in
   (`clip_stacker.finishingPresets.v1`; quota errors are returned, never
   thrown), list / save / rename / delete, built-in shadowing by name, and the
   one apply path (`applyFinishingPresetDocument` / `applyFinishingPresetInput`).
-- Undo: `editorStore.applyFinishing` pushes one history entry that also
-  carries the pre-apply `FinishingSettings` (`EditSnapshot.finishing`). Undo /
-  redo restore finishing **only** for entries that carry it, so every other
-  undo step still leaves finishing alone (finishing slider edits are not
-  undoable, as before).
+- Undo: `editorStore.applyFinishing` is one labelled history step
+  ("Apply preset …"). Finishing is part of the undoable project (see *Undo
+  history*), so a slider drag is a step too — one per drag.
 - `src/actions/finishingPresetApi.ts` — `window.clipStacker.finishing.*` and the
   `clip-stacker:apply-finishing-preset` event (installed in `main.tsx`);
   same-page only, no cross-origin `postMessage`.
@@ -829,6 +827,57 @@ colour management, master audio and the master bus stay root-only.
 - **Not built**: captions / finishing per sequence, nested lane FX, a
   picture transform or keys on a sequence clip, cached renders.
 
+## Undo history (patches, History panel, schema migrations)
+
+Docs: `docs/undo-history.md`. One undoable domain: the editor's project
+fields **plus** `settingsStore`'s finishing, export settings, colour
+management and timecode (`history/projectDoc.ts`). View state (`uiStore`,
+layout, playhead, preview caches) and selection alone are never steps.
+
+- **Engine** (`src/history/`, domain, pure): `PatchHistory` keeps entries
+  `{ label, patches, inversePatches, selectionBefore, selectionAfter,
+  timestamp }` as Immer patches (`immer`, `historyImmer` with autofreeze off).
+  `patchDiff.ts` diffs the state at an entry's start against its end
+  (reference shortcut, so only what changed is walked; arrays align by `id` /
+  `clipId`) — no `structuredClone` of the project anywhere. Undo / redo /
+  jump apply the concatenated patch lists once.
+- **Entry points** (`editorStore`): `transact(label, draft => …)` (Immer
+  draft; nested transacts join the outer), `commitEdit`, `commitProjectEdit`,
+  `applyFinishing` (all transacts), and the legacy `pushHistory(label)` →
+  `set…` pattern, which opens a step that stays open until the next boundary
+  (so async work after it lands in it). `pushHistoryDebounced(key, label)`
+  joins the open step while the key repeats — coalescing by boundary, not
+  by timer. A direct `settingsStore` write is its own labelled step
+  ("Adjust Sharpen") unless a step is open.
+- **Gestures** (`hooks/useHistoryGestures.ts`, installed by `App`): pointer
+  down → up, a held key, and focus in a text field are one gesture; every
+  change inside it is one step. A gesture with no recorded change adds none
+  (a track-height drag is view state).
+- **Object URLs**: a URL is revoked only when no live clip, A/B variant,
+  master audio, open step or entry on either stack references it
+  (`editorHistory.ts` `release`), so redo never brings back a revoked URL.
+  Never revoke a clip's URL by hand.
+- **Budget**: `HISTORY_BUDGET_BYTES` (32 MiB, estimated by
+  `patchMeasure.ts`), never fewer than `MIN_HISTORY_STEPS` (50); the 500-clip
+  test in `editorHistory.test.ts` pins it. A patch that fails to apply clears
+  history instead of leaving it half applied.
+- **Labels**: pass one to every `pushHistory` / `transact` / `commitEdit`
+  ("Ripple delete Interview", "Apply preset Teal & Orange"); `ProjectOp`
+  batches are labelled from `OP_LABELS` (`describeOps`). Unlabelled steps fall
+  back to `describeProjectPatches`. Toolbar tooltips read "Undo …" / "Redo …".
+- **History panel** (`components/HistoryPanel.tsx`, Inspector → *History*,
+  lazy): one row per step with its time, current step highlighted, click to
+  jump (`jumpToHistory(position)`); "Opened project" is position 0.
+- **Load** goes through `resetHistory(snapshot)` with the loaded finishing /
+  export / colour / timecode, so a load is never a step.
+- **Schema migrations** (`project/migrations/`): `migrateProject` runs one
+  pure `vN → vN+1` step per version (missing = 1) before `applyProjectData`
+  coerces anything; v1 → v2 and v2 → v3 only stamp the version (the pixel
+  layout conversion stays in coercion, keyed on the file's original version).
+  A new schema version adds a step and a fixture under `fixtures/` with a
+  test that it loads.
+- Not built: the persisted op log (needs the OPFS media store, #279).
+
 ## Persistence (project snapshot, browser storage)
 
 - `selectProjectSnapshot(editor, settings)` (`project/snapshot.ts`) is
@@ -1158,7 +1207,7 @@ what export writes. `native/media_engine/README.md` has the DSP and
   runs on it. Its key is `restorationSignature`; an absent or all-off block
   is the original buffer (no schema bump). `?no_media_engine` bypasses it
   everywhere. UI: Inspector → *Restoration* (`InspectorClipRestorationSection`,
-  **Detect mains** = `hum_detect`), one undo step per debounced edit.
+  **Detect mains** = `hum_detect`), one undo step per coalesced edit.
 - **Voice** — RNNoise's per-hop voice probability (`voice_detector_*`,
   `voiceProbabilities`). A ducker row with `MODE` = `MIX_DUCK_KEY_VOICE`
   (`Track.duck.keyMode: 'voice'`, *Key on* in the duck picker) ducks only

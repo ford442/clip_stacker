@@ -16,6 +16,7 @@ import {
   rippleDelete,
   type EditResult,
   type EditState,
+  type TimelineEditTool,
 } from "../timeline/editModes";
 import { collectSnapTargets, snapClipStart } from "../timeline/timelineSnap";
 import { getClipDuration } from "../timeline/clipTiming";
@@ -50,12 +51,20 @@ function currentEditState(): EditState {
  * The pure edit already refuses locked lanes; this is where the reason reaches
  * the status bar for every entry point (drop, keyboard nudge, ripple delete).
  */
-function commitOrReport(result: EditResult, success?: string): boolean {
+const NUDGE_LABELS: Record<TimelineEditTool, string> = {
+  select: "Nudge clip",
+  ripple: "Ripple edit",
+  roll: "Roll edit",
+  slip: "Slip edit",
+  slide: "Slide edit",
+};
+
+function commitOrReport(result: EditResult, label: string, success?: string): boolean {
   if (!result.ok) {
     renderJobStore.getState().setStatus(result.reason);
     return false;
   }
-  editorStore.getState().commitEdit(result.state);
+  editorStore.getState().commitEdit(result.state, label);
   if (success) renderJobStore.getState().setStatus(success);
   return true;
 }
@@ -94,7 +103,7 @@ export function useTimelineActions({
   const handleMoveUp = useCallback((index: number) => {
     if (index <= 0) return;
     if (mainTrackLocked()) return;
-    pushHistory();
+    pushHistory("Move clip up");
     setClips((prev) => {
       const above = prev[index - 1];
       const current = prev[index];
@@ -109,7 +118,7 @@ export function useTimelineActions({
 
   const handleMoveDown = useCallback((index: number) => {
     if (mainTrackLocked()) return;
-    pushHistory();
+    pushHistory("Move clip down");
     setClips((prev) => {
       if (index >= prev.length - 1) return prev;
       const current = prev[index];
@@ -145,11 +154,14 @@ export function useTimelineActions({
       );
       if (!result) return;
       // Tracks and pool change together, behind one undo step.
-      state.commitEdit({
-        tracks: result.tracks,
-        clips: result.clips,
-        transitions: state.transitions,
-      });
+      state.commitEdit(
+        {
+          tracks: result.tracks,
+          clips: result.clips,
+          transitions: state.transitions,
+        },
+        "Reorder clips",
+      );
     },
     [],
   );
@@ -191,6 +203,7 @@ export function useTimelineActions({
         dropEdit(currentEditState(), dropEditMode, clipId, targetTrackId, at, {
           linked: linkedRipple,
         }),
+        `${dropEditMode === "insert" ? "Insert" : "Move"} ${editorStore.getState().clips.find((c) => c.id === clipId)?.title ?? "clip"}`,
       );
     },
     [],
@@ -210,6 +223,7 @@ export function useTimelineActions({
     const { timelineTool, linkedRipple } = uiStore.getState();
     commitOrReport(
       nudgeWithTool(currentEditState(), timelineTool, clipId, deltaSec, { linked: linkedRipple }),
+      NUDGE_LABELS[timelineTool],
     );
   }, []);
 
@@ -220,6 +234,7 @@ export function useTimelineActions({
     const { linkedRipple } = uiStore.getState();
     commitOrReport(
       rippleDelete(currentEditState(), clipId, { linked: linkedRipple }),
+      `Ripple delete ${clip?.title ?? "clip"}`,
       `Ripple-deleted "${clip?.title ?? "clip"}".`,
     );
   }, []);
@@ -238,7 +253,7 @@ export function useTimelineActions({
         return;
       }
 
-      pushHistory();
+      pushHistory(`Delete ${clipTitle}`);
 
       // Get the timeline index before removing the clip (for transition reindexing)
       const timelineClipsBeforeDeletion = getTimelineClips(clips, clipGroups);

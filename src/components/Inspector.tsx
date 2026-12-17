@@ -60,6 +60,7 @@ import { renderJobStore } from '../store/renderJobStore';
 // FFmpeg caption modes) and Export (finishing / colour panels) load the first
 // time their tab is opened.
 const CaptionsPanel = lazyNamed(() => import('./CaptionsPanel'), 'CaptionsPanel');
+const HistoryPanel = lazyNamed(() => import('./HistoryPanel'), 'HistoryPanel');
 const InspectorExportTab = lazyNamed(
   () => import('./inspector/InspectorExportTab'),
   'InspectorExportTab',
@@ -472,6 +473,16 @@ function InspectorImpl({
         >
           Export
         </button>
+        <button
+          type="button"
+          className={`inspector-tab${tab === 'history' ? ' active' : ''}`}
+          onClick={() => setTab('history')}
+          aria-label="History tab"
+          aria-selected={tab === 'history'}
+          role="tab"
+        >
+          History
+        </button>
       </div>
 
       <div className="inspector-body">
@@ -557,6 +568,11 @@ function InspectorImpl({
               updateExport={updateExport}
               updateResolutionPreset={updateResolutionPreset}
             />
+          </LazyBoundary>
+        )}
+        {tab === 'history' && (
+          <LazyBoundary label="History">
+            <HistoryPanel />
           </LazyBoundary>
         )}
       </div>

@@ -19,13 +19,14 @@ export interface UseEditHistoryResult {
   setTextOverlays: Dispatch<SetStateAction<TextOverlay[]>>;
   setMasterAudio: Dispatch<SetStateAction<MasterAudio | null>>;
   setSelectedClipId: Dispatch<SetStateAction<string | null>>;
-  /** Push the current state onto the undo stack (call before a discrete edit). */
-  pushHistory: () => void;
+  /** Open an undo step before a discrete edit; `label` names it ("Split"). */
+  pushHistory: (label?: string) => void;
   /**
-   * Coalesce rapid edits (inspector sliders, text fields) into one undo step.
+   * Like `pushHistory`, but calls with the same `group` join one step
+   * (an inspector field edited key by key).
    * @param group Stable key for the editing session (e.g. `inspector:${clipId}`).
    */
-  pushHistoryDebounced: (group: string, debounceMs?: number) => void;
+  pushHistoryDebounced: (group: string, label?: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;

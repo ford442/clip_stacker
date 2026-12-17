@@ -146,7 +146,7 @@ keys is sampled on the CPU into the constant slot.
 - Clip and title lanes keep their Inspector keyframe editors (they are
   registry parameters, and the graph editor lists them).
 
-Each key edit, drag (coalesced), command or recording pass is one undo step
+Each key edit, drag (one gesture), command or recording pass is one undo step
 (`actions/automationActions.ts` → `editorStore.commitProjectEdit`, which also
 restores finishing).
 

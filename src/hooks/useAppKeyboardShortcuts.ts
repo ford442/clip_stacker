@@ -5,6 +5,7 @@ import type { Clip } from "../types";
 import { markedRange, previewCacheStore } from "../store/previewCacheStore";
 import { playbackStore } from "../store/playbackStore";
 import { uiStore } from "../store/uiStore";
+import { editorStore } from "../store/editorStore";
 import type { TimelineEditTool } from "../timeline/editModes";
 import { EDIT_NUDGE_FRAME_SEC } from "./useTimelineActions";
 import type { UseEditHistoryResult } from "./useEditHistory";
@@ -143,14 +144,16 @@ export function useAppKeyboardShortcuts({
 
   const handleUndo = useCallback(() => {
     if (!canUndo) return;
+    const label = editorStore.getState().undoLabel;
     undo();
-    setStatus("Undid last edit.");
+    setStatus(label ? `Undid ${label}.` : "Undid last edit.");
   }, [canUndo, undo, setStatus]);
 
   const handleRedo = useCallback(() => {
     if (!canRedo) return;
+    const label = editorStore.getState().redoLabel;
     redo();
-    setStatus("Redid last edit.");
+    setStatus(label ? `Redid ${label}.` : "Redid last edit.");
   }, [canRedo, redo, setStatus]);
 
   const shortcutsMap = useMemo(

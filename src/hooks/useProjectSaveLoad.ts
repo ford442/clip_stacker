@@ -111,7 +111,6 @@ export function useProjectSaveLoad({
 
   const handleLoadProject = useCallback(
     async (file: File) => {
-      const { setFinishing, setColorManagement } = settingsStore.getState();
       const { setStatus } = renderJobStore.getState();
       try {
         const parsed = JSON.parse(await file.text());
@@ -151,10 +150,10 @@ export function useProjectSaveLoad({
           selectedClipId: selectedId,
           masterAudio: loadedMasterAudio,
           ...(loadedMasterBus ? { masterBus: loadedMasterBus } : {}),
+          finishing: loadedFinishing,
+          colorManagement: loadedColorManagement,
+          timecode: loadedTimecode,
         });
-        setFinishing(loadedFinishing);
-        setColorManagement(loadedColorManagement);
-        settingsStore.getState().setTimecode(loadedTimecode);
         let msg = `Project JSON loaded (${updatedClips.length} clips applied).`;
         if (skippedClipCount > 0) {
           msg += ` ⚠️ ${skippedClipCount} clip(s) skipped — missing media: ${formatSkippedClipMessage(skippedClipFileNames)}.`;
@@ -275,7 +274,6 @@ export function useProjectSaveLoad({
 
   const handleLoadRemote = useCallback(
     async (endpoint: string, authToken: string, projectName: string) => {
-      const { setFinishing, setColorManagement } = settingsStore.getState();
       const { setStatus } = renderJobStore.getState();
       try {
         setIsRemoteLoading(true);
@@ -329,10 +327,10 @@ export function useProjectSaveLoad({
           selectedClipId: selectedId,
           masterAudio: loadedMasterAudio,
           ...(loadedMasterBus ? { masterBus: loadedMasterBus } : {}),
+          finishing: loadedFinishing,
+          colorManagement: loadedColorManagement,
+          timecode: loadedTimecode,
         });
-        setFinishing(loadedFinishing);
-        setColorManagement(loadedColorManagement);
-        settingsStore.getState().setTimecode(loadedTimecode);
 
         let msg = `Remote project loaded (${updatedClips.length} clips applied).`;
         if (skippedClipCount > 0) {

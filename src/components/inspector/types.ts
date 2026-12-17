@@ -31,4 +31,4 @@ export interface InspectorProps {
   captions: CaptionsPanelProps;
 }
 
-export type InspectorTab = 'clip' | 'export' | 'captions';
+export type InspectorTab = 'clip' | 'export' | 'captions' | 'history';

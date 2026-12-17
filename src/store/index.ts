@@ -20,6 +20,8 @@ export {
   useIsClipSelected,
   useCanUndo,
   useCanRedo,
+  useUndoLabel,
+  useRedoLabel,
   useEditorTotalDuration,
   useSequencePath,
   useEditorSequences,

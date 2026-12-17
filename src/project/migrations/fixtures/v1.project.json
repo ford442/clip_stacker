@@ -1,0 +1,51 @@
+{
+  "layoutReferenceResolution": "1280x720",
+  "clips": [
+    {
+      "id": "base",
+      "title": "Interview",
+      "kind": "video",
+      "duration": 12,
+      "trimStart": 1,
+      "trimEnd": 9,
+      "videoFadeIn": 0.5,
+      "videoFadeOut": 0,
+      "audioFadeIn": 0,
+      "audioFadeOut": 0.25,
+      "fileName": "interview.mp4"
+    },
+    {
+      "id": "pip",
+      "title": "B-roll",
+      "kind": "video",
+      "duration": 6,
+      "trimStart": 0,
+      "trimEnd": null,
+      "videoFadeIn": 0,
+      "videoFadeOut": 0,
+      "audioFadeIn": 0,
+      "audioFadeOut": 0,
+      "fileName": "broll.mp4",
+      "layerIndex": 1,
+      "x": 960,
+      "y": 40,
+      "width": 280,
+      "height": 158
+    }
+  ],
+  "transitions": [],
+  "textOverlays": [
+    {
+      "id": "title",
+      "text": "Chapter one",
+      "fontsize": 48,
+      "fontcolor": "#ffffff",
+      "x": 64,
+      "y": 600,
+      "scrolling": false,
+      "scrollSpeed": 20,
+      "box": false,
+      "boxColor": "black@0.5"
+    }
+  ]
+}

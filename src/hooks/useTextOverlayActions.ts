@@ -27,7 +27,7 @@ export function useTextOverlayActions({
   setSelectedTextOverlayId,
 }: TextOverlayActionsDeps) {
   const handleAddTextOverlay = useCallback((): string => {
-    pushHistory();
+    pushHistory("Add title");
     const newOverlay: TextOverlay = {
       id: createClipId(),
       text: "Add your text here",
@@ -61,7 +61,7 @@ export function useTextOverlayActions({
   }, [pushHistory, setTextOverlays]);
 
   const handleUpdateTextOverlay = useCallback((overlay: TextOverlay) => {
-    pushHistoryDebounced(`text-overlay:${overlay.id}`);
+    pushHistoryDebounced(`text-overlay:${overlay.id}`, "Edit title");
     setTextOverlays((prev) =>
       prev.map((o) => (o.id === overlay.id ? overlay : o)),
     );
@@ -69,7 +69,7 @@ export function useTextOverlayActions({
 
   const handleDeleteTextOverlay = useCallback(
     (id: string) => {
-      pushHistory();
+      pushHistory("Delete title");
       setTextOverlays((prev) => prev.filter((o) => o.id !== id));
       editorActions.setTracks((prev) => removeTextOverlayFromTracks(prev, id));
       setSelectedTextOverlayId((prev) => (prev === id ? null : prev));
@@ -78,7 +78,7 @@ export function useTextOverlayActions({
   );
 
   const handlePreviewDragStart = useCallback(() => {
-    pushHistory();
+    pushHistory("Move on canvas");
   }, [pushHistory]);
 
   return {
