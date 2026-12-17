@@ -41,6 +41,7 @@ import {
   normalizeMasterLimiter,
   type MasterLimiterSettings,
 } from '../audio/audioEffects';
+import { clipAudioRestorationActive } from '../audio/audioRestoration';
 import { exportStateSource } from './exportSources';
 import type { BusGraphPlan } from '../audio/fxGraph';
 import {
@@ -170,11 +171,11 @@ export function exportMasterLimiter(): MasterLimiterSettings | null {
 
 /**
  * Whether the FFmpeg paths must replace filter-graph audio with a browser
- * premix: automation curves, insert effects and the bus limiter are not
- * FFmpeg filters.
+ * premix: automation curves, insert effects, restoration and the bus limiter
+ * are not FFmpeg filters.
  */
 export function timelineNeedsAudioPremix(
-  clips: Array<Pick<Clip, 'automation' | 'audioEffects' | 'source'>>,
+  clips: Array<Pick<Clip, 'automation' | 'audioEffects' | 'audioRestoration' | 'source'>>,
   limiter: MasterLimiterSettings | null = exportMasterLimiter(),
   bus: ExportAudioBus | null = exportAudioBus(),
 ): boolean {
@@ -184,6 +185,7 @@ export function timelineNeedsAudioPremix(
     clips.some(isSequenceClip) ||
     timelineHasAudioAutomation(clips) ||
     clips.some((clip) => clipAudioEffectsActive(clip.audioEffects)) ||
+    clips.some((clip) => clipAudioRestorationActive(clip.audioRestoration)) ||
     masterLimiterActive(limiter) ||
     exportBusActive(bus) ||
     exportHasAudioLaneClips(bus)

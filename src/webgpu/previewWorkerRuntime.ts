@@ -315,9 +315,9 @@ export class PreviewWorkerRuntime {
    * Run gpu-chores kernels on the preview worker's adopted GPUDevice.
    * Transfers `source`. Independent of the per-frame render queue.
    */
-  runChoreJobs(jobs: GpuChoreJobSpec[], source: ImageBitmap): Promise<GpuChoreResult[]> {
+  runChoreJobs(jobs: GpuChoreJobSpec[], source?: ImageBitmap): Promise<GpuChoreResult[]> {
     if (this.destroyed) return Promise.reject(new Error('PreviewWorkerRuntime destroyed'));
-    return this.client.call('chore-jobs', { jobs, source }, { transfer: [source] });
+    return this.client.call('chore-jobs', { jobs, source }, { transfer: source ? [source] : [] });
   }
 
   /**

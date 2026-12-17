@@ -36,10 +36,14 @@ export async function runWorkerJob(job: GpuChoreJob, reason: string): Promise<Gp
   const c = choresClient();
   if (!c) throw new Error('gpu-chores worker unavailable');
   // The bitmap stays here; the pixels are copied, then moved to the worker.
-  const { source: _source, pixels, ...rest } = job;
+  const { source: _source, pixels, samples, ...rest } = job;
   const copy = pixels ? new Uint8ClampedArray(pixels) : undefined;
-  const payload: GpuChoreJob = copy ? { ...rest, pixels: copy } : rest;
-  const result = await c.call('job', payload, { transfer: copy ? [copy.buffer] : [] });
+  const pcm = samples ? new Float32Array(samples) : undefined;
+  const payload: GpuChoreJob = { ...rest, ...(copy ? { pixels: copy } : {}), ...(pcm ? { samples: pcm } : {}) };
+  const transfer: Transferable[] = [];
+  if (copy) transfer.push(copy.buffer);
+  if (pcm) transfer.push(pcm.buffer);
+  const result = await c.call('job', payload, { transfer });
   return { ...result, backend: 'wasm', reason };
 }
 

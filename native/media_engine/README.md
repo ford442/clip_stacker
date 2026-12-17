@@ -113,6 +113,36 @@ landing within 0.5 LU; and silence after a tone staying out of subnormals.
   rate (matches the 48 kHz table exactly), 100 ms sub-blocks, momentary
   (400 ms) / short-term (3 s), integrated over 400 ms blocks at 75 % overlap
   with the −70 LUFS / −10 LU gates, EBU Tech 3342 LRA, true and sample peak.
+- **Restoration** (`src/fx/denoise.cpp`, `dehum.cpp`, `deplosive.cpp`,
+  `declick.cpp`, `restoration.cpp`; `include/restoration.h`):
+  - **Noise suppression**: RNNoise v0.1.1 (`native/third_party/rnnoise`,
+    BSD-3-Clause) through a first-party bridge that allocates nothing per
+    state. A FIFO bridges any block size to its 480-frame hop; the stage is
+    `MIX_FX_DENOISE_LATENCY` = 960 frames late (FIFO + the hop's own
+    overlap-add), compensated like a limiter. Stereo runs the network on mid
+    and applies the same per-bin gains to side. AMOUNT is the wet share,
+    RANGE_DB an attenuation limit (no bin is cut by more). States come from
+    a process-wide pool filled at graph build. The network is trained at
+    48 kHz; at another rate its bands land at scaled frequencies.
+  - **Voice detector**: RNNoise's voice probability per 480-frame hop
+    (`voice_detector_*`); the ducker's voice key mode averages it over 400 ms
+    so a knock or a beep (which RNNoise also scores as voice for ~0.1 s)
+    does not duck the bed.
+  - **De-hum**: RBJ notches at the mains fundamental (40–70 Hz) and up to 8
+    harmonics, Q 30 by default, zero latency. `hum_detect` finds the
+    fundamental: Welch spectrum, 50 vs 60 Hz family scored on eight
+    harmonics, then refined against the signal to ~0.01 Hz.
+  - **De-plosive**: LR4-style detection bands at FREQ; while the low band is
+    over threshold and 6 dB over the high band, a cross-fade to a 4th-order
+    high-pass whose corner follows the pop (twice its frequency from
+    amplitude-gated zero crossings, 40 Hz … FREQ). Idle it is bit-transparent.
+  - **De-click**: Burg AR(32) per 1024-frame block with context, a two-sided
+    prediction-error detector against a robust (median) level, gaps up to
+    HOLD (≤ 4 ms) rebuilt by least-squares AR interpolation, two passes.
+    It buffers ~2.5k frames, so it runs only in the clip chain, offline.
+  - `restoration_session_*` runs a clip's chain over planar PCM in blocks
+    (the TS side flushes and drops its latency); `spectrum_power_db` is the
+    spectrogram's kiss_fft reference.
 - **Denormals**: every recursive path flushes |v| < 1e-30 (WASM has no FTZ).
 
 ## API
@@ -136,8 +166,9 @@ Layouts are in `include/audio_mix.h`:
 Effects add rows, not a plugin ABI:
 
 - **effect blocks** (`MIX_FX_STRIDE` f64): kind, enabled, freq, gain dB, Q,
-  threshold dB, ratio, attack, release, knee dB. Unused fields are ignored;
-  the limiter reads threshold as its ceiling and attack as look-ahead.
+  threshold dB, ratio, attack, release, knee dB, hold, range dB, key,
+  amount, mode. Unused fields are ignored; the limiter reads threshold as its
+  ceiling and attack as look-ahead.
 - **fx entries** (`MIX_ENTRY_FX_STRIDE` f64, flagged by `MIX_FLAG_EFFECTS`):
   the twelve legacy fields plus the entry's chain range and a stable
   filter-state slot (its schedule index).
@@ -192,5 +223,19 @@ for the standalone graph. With no master chain, final stage or output gain
 the taps sum to the output (within 1 ulp; in practice bit-exact). A tapped
 layout always keeps its graph, the tapped set is structure for
 `bus_graph_update`, and an untapped graph runs exactly the old loop.
+
+### Restoration
+
+Bus kinds 11–13 (`MIX_FX_DENOISE`, `MIX_FX_DEHUM`, `MIX_FX_DEPLOSIVE`) are
+ordinary rows in lane and master chains, so preview (worklet) and export
+(session) run the same samples; kind 14 (`MIX_FX_DECLICK`) is accepted only by
+`restoration_session_create`. The row grew two fields for them
+(`MIX_FX_STRIDE` 15: AMOUNT, MODE); MODE on a ducker row picks its key
+(`MIX_DUCK_KEY_LEVEL` / `MIX_DUCK_KEY_VOICE`). A voice-keyed duck adds a
+0.2 s look-ahead to the graph so the ducker sees speech coming.
+
+Size: RNNoise's model is most of the growth — `media_engine.wasm` 43 → 158 KB
+gzip, `media_engine_fx.wasm` 34 → 137 KB, both under the 200 KB budget, so
+there is no separate module.
 
 Kill switch: `?no_media_engine` (disables the mix, inserts, buses and limiter alike); `?no_audio_fx` disables only the preview's bus worklet.

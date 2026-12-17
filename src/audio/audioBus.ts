@@ -24,6 +24,17 @@ import {
   type AudioEqBand,
   type AudioEqBandType,
 } from './audioEffects';
+import {
+  DEFAULT_DEHUM,
+  DEFAULT_DENOISE,
+  DEFAULT_DEPLOSIVE,
+  normalizeDeHum,
+  normalizeDenoise,
+  normalizeDePlosive,
+  type DeHumSettings,
+  type DenoiseSettings,
+  type DePlosiveSettings,
+} from './audioRestoration';
 
 /** Effect id. Local rather than `createClipId` so `types/track.ts` can import this module without a cycle. */
 function createEffectId(): string {
@@ -32,7 +43,15 @@ function createEffectId(): string {
   );
 }
 
-export type BusEffectKind = 'eq' | 'compressor' | 'gate' | 'deesser' | 'limiter';
+export type BusEffectKind =
+  | 'eq'
+  | 'compressor'
+  | 'gate'
+  | 'deesser'
+  | 'limiter'
+  | 'denoise'
+  | 'dehum'
+  | 'deplosive';
 
 interface BusEffectBase {
   /** Stable id: React keys, reorder, and the chain editor's selection. */
@@ -93,12 +112,38 @@ export interface BusLimiterEffect extends BusEffectBase {
   release: number;
 }
 
+/** RNNoise noise suppression (`audioRestoration.ts`); delays the chain by `DENOISE_LATENCY_FRAMES`. */
+export interface BusDenoiseEffect extends BusEffectBase, Omit<DenoiseSettings, 'enabled'> {
+  kind: 'denoise';
+}
+
+/** Mains-hum notch cascade. */
+export interface BusDeHumEffect extends BusEffectBase, Omit<DeHumSettings, 'enabled'> {
+  kind: 'dehum';
+}
+
+/** Dynamic low cut for plosive pops. */
+export interface BusDePlosiveEffect extends BusEffectBase, Omit<DePlosiveSettings, 'enabled'> {
+  kind: 'deplosive';
+}
+
 export type BusEffect =
   | BusEqEffect
   | BusCompressorEffect
   | BusGateEffect
   | BusDeEsserEffect
-  | BusLimiterEffect;
+  | BusLimiterEffect
+  | BusDenoiseEffect
+  | BusDeHumEffect
+  | BusDePlosiveEffect;
+
+/**
+ * What keys a duck: the key lane's level, or its level while RNNoise hears
+ * voice in it (a centred 400 ms mean of its voice probability at least 0.5),
+ * so a door slam or a beep on the dialogue lane does not duck the music. A
+ * voice key listens 200 ms ahead: every lane is delayed that much.
+ */
+export type DuckKeyMode = 'level' | 'voice';
 
 /**
  * Sidechain duck: this lane drops by `depthDb` while `sourceTrackId`'s lane
@@ -107,6 +152,8 @@ export type BusEffect =
  */
 export interface LaneDuckSettings {
   sourceTrackId: string;
+  /** Omitted = `'level'` (how ducks keyed before voice keys existed). */
+  keyMode?: DuckKeyMode;
   depthDb: number;
   thresholdDb: number;
   attack: number;
@@ -177,6 +224,9 @@ export const BUS_EFFECT_LABELS: Record<BusEffectKind, string> = {
   gate: 'Gate',
   deesser: 'De-esser',
   limiter: 'Limiter',
+  denoise: 'Noise reduction',
+  dehum: 'De-hum',
+  deplosive: 'De-plosive',
 };
 
 /** Delivery presets for the export loudness target. */
@@ -220,6 +270,18 @@ export function createBusEffect(kind: BusEffectKind): BusEffect {
       return { id, kind, enabled: true, frequency: 6000, thresholdDb: -30, ratio: 4, rangeDb: 6 };
     case 'limiter':
       return { id, kind, enabled: true, ceilingDb: -1, lookahead: 0.005, release: 0.1 };
+    case 'denoise': {
+      const { enabled: _enabled, ...settings } = DEFAULT_DENOISE;
+      return { id, kind, enabled: true, ...settings };
+    }
+    case 'dehum': {
+      const { enabled: _enabled, ...settings } = DEFAULT_DEHUM;
+      return { id, kind, enabled: true, ...settings };
+    }
+    case 'deplosive': {
+      const { enabled: _enabled, ...settings } = DEFAULT_DEPLOSIVE;
+      return { id, kind, enabled: true, ...settings };
+    }
   }
 }
 
@@ -301,6 +363,18 @@ function normalizeEffect(raw: unknown): BusEffect | null {
         lookahead: clampNumber(e.lookahead, LIMITER_LIMITS.lookahead, 0.005),
         release: clampNumber(e.release, LIMITER_LIMITS.release, 0.1),
       };
+    case 'denoise': {
+      const { enabled: _enabled, ...settings } = normalizeDenoise(e)!;
+      return { id, kind: 'denoise', enabled, ...settings };
+    }
+    case 'dehum': {
+      const { enabled: _enabled, ...settings } = normalizeDeHum(e)!;
+      return { id, kind: 'dehum', enabled, ...settings };
+    }
+    case 'deplosive': {
+      const { enabled: _enabled, ...settings } = normalizeDePlosive(e)!;
+      return { id, kind: 'deplosive', enabled, ...settings };
+    }
     default:
       return null;
   }
@@ -334,6 +408,7 @@ export function normalizeLaneDuck(raw: unknown): LaneDuck | undefined {
   if (typeof d.sourceTrackId !== 'string' || !d.sourceTrackId) return undefined;
   return {
     sourceTrackId: d.sourceTrackId,
+    ...(d.keyMode === 'voice' ? { keyMode: 'voice' as const } : {}),
     depthDb: clampNumber(d.depthDb, DUCK_LIMITS.depthDb, DEFAULT_LANE_DUCK.depthDb),
     thresholdDb: clampNumber(d.thresholdDb, DUCK_LIMITS.thresholdDb, DEFAULT_LANE_DUCK.thresholdDb),
     attack: clampNumber(d.attack, DUCK_LIMITS.attack, DEFAULT_LANE_DUCK.attack),

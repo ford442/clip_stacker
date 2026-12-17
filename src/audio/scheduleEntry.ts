@@ -1,6 +1,7 @@
 import type { Clip } from '../types';
 import type { Keyframe } from '../timeline/keyframes';
 import type { ClipAudioEffects } from './audioEffects';
+import type { ClipAudioRestoration } from './audioRestoration';
 
 /** One clip's audio placement on the output timeline. */
 export interface AudioScheduleEntry {
@@ -34,6 +35,12 @@ export interface AudioScheduleEntry {
    * processed buffer; never by Web Audio nodes.
    */
   audioEffects?: ClipAudioEffects;
+  /**
+   * Restoration chain, present only when some block is enabled: applied by
+   * the media engine to the whole decoded source (source time) before the
+   * remap / reverse / inserts, for preview and export alike.
+   */
+  audioRestoration?: ClipAudioRestoration;
   /**
    * When true, audio is pitch-preserved WSOLA-remapped offline to `duration`
    * and played at rate 1 from buffer offset 0 (trim already baked in).

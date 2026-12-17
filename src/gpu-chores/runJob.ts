@@ -49,7 +49,7 @@ export async function runJob(job: GpuChoreJob): Promise<GpuChoreResult> {
         const why = err instanceof Error ? err.message : String(err);
         result = await runFallback(job, `${selection.reason}; WebGPU failed (${why})`, workerAvailable);
       }
-    } else if (isPreviewWorkerChoresAvailable() && isImageBitmapSource(job.source)) {
+    } else if (isPreviewWorkerChoresAvailable() && (job.samples || isImageBitmapSource(job.source))) {
       try {
         result = await runViaPreviewWorker(job, selection.reason);
       } catch (err) {
@@ -61,7 +61,8 @@ export async function runJob(job: GpuChoreJob): Promise<GpuChoreResult> {
         );
       }
     } else {
-      result = await runFallback(job, `${selection.reason}; device vanished`, workerAvailable);
+      const why = job.samples ? 'no GPU device in this realm' : 'device vanished';
+      result = await runFallback(job, `${selection.reason}; ${why}`, workerAvailable);
     }
   } else if (selection.backend === 'wasm') {
     result = await runFallback(job, selection.reason, true);
@@ -91,10 +92,18 @@ function toSpec(job: GpuChoreJob): GpuChoreJobSpec {
     outHeight: job.outHeight,
     radius: job.radius,
     binSize: job.binSize,
+    samples: job.samples,
+    hop: job.hop,
   };
 }
 
 async function runViaPreviewWorker(job: GpuChoreJob, reason: string): Promise<GpuChoreResult> {
+  if (job.samples) {
+    // Audio jobs carry their samples (copied by the structured clone).
+    const [result] = await runPreviewWorkerJobs([toSpec(job)]);
+    if (!result) throw new Error('preview worker returned no chore result');
+    return { ...result, reason: `${reason}; ${result.reason}` };
+  }
   const source = job.source;
   if (!isImageBitmapSource(source)) {
     throw new Error('preview worker GPU requires ImageBitmap source');
@@ -118,12 +127,16 @@ async function runFallback(
   tryWorker: boolean,
 ): Promise<GpuChoreResult> {
   const cpuJob = await withPixels(job);
-  if (tryWorker && cpuJob.pixels) {
+  if (tryWorker && (cpuJob.pixels || cpuJob.samples)) {
     try {
       return await runWorkerJob(cpuJob, reason);
     } catch {
       /* main-thread CPU */
     }
+  }
+  if (cpuJob.op === 'stft_magnitude') {
+    const { stftCpuJob } = await import('./cpu/stftMagnitude');
+    return stftCpuJob(cpuJob, `${reason}; CPU`);
   }
   return runCpuJob(cpuJob, `${reason}; CPU`);
 }

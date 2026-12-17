@@ -18,6 +18,7 @@ import { isFinishingActive } from '../finishing/finishing';
 import { isColorManagementActive } from '../finishing/colorManagement';
 import { normalizeClipAutomation } from '../timeline/clipAutomation';
 import { normalizeClipAudioEffects } from '../audio/audioEffects';
+import { normalizeClipAudioRestoration } from '../audio/audioRestoration';
 import {
   normalizeBusEffects,
   normalizeLaneDuck,
@@ -176,6 +177,7 @@ function serializeClip(clip: Clip): SerializedClip {
   const automation = normalizeClipAutomation(clip.automation);
   // Bypassed blocks round-trip too: the settings survive a toggle.
   const audioEffects = normalizeClipAudioEffects(clip.audioEffects);
+  const audioRestoration = normalizeClipAudioRestoration(clip.audioRestoration);
   return {
     id: clip.id,
     title: clip.title,
@@ -202,6 +204,7 @@ function serializeClip(clip: Clip): SerializedClip {
     ...(clip.reversed ? { reversed: true } : {}),
     ...(automation ? { automation } : {}),
     ...(audioEffects ? { audioEffects } : {}),
+    ...(audioRestoration ? { audioRestoration } : {}),
     fileName: clip.file.name,
     ...(clip.file.type ? { fileType: clip.file.type } : {}),
     ...(clip.groupId ? { groupId: clip.groupId } : {}),

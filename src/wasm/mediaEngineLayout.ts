@@ -15,6 +15,13 @@ import {
   type MasterLimiterSettings,
 } from '../audio/audioEffects';
 import { busEffectActive, type BusEffect, type LaneDuckSettings } from '../audio/audioBus';
+import {
+  clipAudioRestorationActive,
+  type ClipAudioRestoration,
+  type DeHumSettings,
+  type DenoiseSettings,
+  type DePlosiveSettings,
+} from '../audio/audioRestoration';
 
 export const MEDIA_ENGINE_CHANNELS = 2;
 /** f64 fields per packed mix entry (`MIX_ENTRY_STRIDE` in audio_mix.h). */
@@ -32,7 +39,7 @@ export const MIX_FLAG_EFFECTS = 2;
 /** f64 fields per fx mix entry (`MIX_ENTRY_FX_STRIDE`): legacy twelve + first / count / state / bus. */
 export const MIX_ENTRY_FX_STRIDE = 16;
 /** f64 fields per packed effect block (`MIX_FX_STRIDE`). */
-export const MIX_FX_STRIDE = 13;
+export const MIX_FX_STRIDE = 15;
 /** i32 fields per lane bus (`MIX_BUS_STRIDE`): first effect row, row count, flags. */
 export const MIX_BUS_STRIDE = 3;
 /** Field offsets within a lane bus row (`MIX_BUS_FX_FIRST`, `MIX_BUS_FX_COUNT`, `MIX_BUS_FLAGS`). */
@@ -75,10 +82,24 @@ export const MIX_FX_FIELD = {
   hold: 10,
   rangeDb: 11,
   key: 12,
+  amount: 13,
+  mode: 14,
 } as const;
 const F = MIX_FX_FIELD;
 /** `MIX_FX_KIND` codes. */
-const MIX_FX_KIND: Record<AudioEqBandType | 'compressor' | 'limiter' | 'gate' | 'deesser' | 'ducker', number> = {
+const MIX_FX_KIND: Record<
+  | AudioEqBandType
+  | 'compressor'
+  | 'limiter'
+  | 'gate'
+  | 'deesser'
+  | 'ducker'
+  | 'denoise'
+  | 'dehum'
+  | 'deplosive'
+  | 'declick',
+  number
+> = {
   peaking: 1,
   lowShelf: 2,
   highShelf: 3,
@@ -89,7 +110,15 @@ const MIX_FX_KIND: Record<AudioEqBandType | 'compressor' | 'limiter' | 'gate' | 
   gate: 8,
   deesser: 9,
   ducker: 10,
+  denoise: 11,
+  dehum: 12,
+  deplosive: 13,
+  declick: 14,
 };
+/** Ducker `MIX_FX_MODE` (`MIX_DUCK_KEY_*`). */
+export const MIX_DUCK_KEY = { level: 0, voice: 1 } as const;
+/** Frames per voice-probability reading (`MIX_VOICE_HOP_FRAMES`). */
+export const MIX_VOICE_HOP_FRAMES = 480;
 
 /** One zeroed, enabled row of `kind`; `fields` fills the rest by name. */
 function fxRow(kind: keyof typeof MIX_FX_KIND, fields: Partial<Record<keyof typeof F, number>>): number[] {
@@ -215,8 +244,53 @@ export function packBusEffectRows(fx: BusEffect[] | undefined, rowMap?: BusRowMa
           ...fxRow('limiter', { thresholdDb: effect.ceilingDb, attack: effect.lookahead, release: effect.release }),
         );
         break;
+      case 'denoise':
+        rows.push(...denoiseRow(effect));
+        break;
+      case 'dehum':
+        rows.push(...dehumRow(effect));
+        break;
+      case 'deplosive':
+        rows.push(...deplosiveRow(effect));
+        break;
     }
   }
+  return rows;
+}
+
+function denoiseRow(d: Omit<DenoiseSettings, 'enabled'>): number[] {
+  return fxRow('denoise', { amount: d.amount, rangeDb: d.reductionDb });
+}
+
+function dehumRow(d: Omit<DeHumSettings, 'enabled'>): number[] {
+  return fxRow('dehum', { freq: d.frequency, q: d.q, mode: d.harmonics });
+}
+
+function deplosiveRow(d: Omit<DePlosiveSettings, 'enabled'>): number[] {
+  return fxRow('deplosive', {
+    freq: d.frequency,
+    thresholdDb: d.thresholdDb,
+    ratio: d.ratio,
+    rangeDb: d.rangeDb,
+    attack: d.attack,
+    release: d.release,
+  });
+}
+
+/**
+ * A clip's restoration chain as `MIX_FX_STRIDE` rows for
+ * `restoration_session_create`, in processing order (de-click, de-hum,
+ * de-plosive, denoise); bypassed blocks are left out.
+ */
+export function packRestorationRows(r: ClipAudioRestoration | undefined): number[] {
+  const rows: number[] = [];
+  if (!clipAudioRestorationActive(r)) return rows;
+  if (r!.declick?.enabled) {
+    rows.push(...fxRow('declick', { thresholdDb: r!.declick.thresholdDb, hold: r!.declick.longestMs / 1000 }));
+  }
+  if (r!.dehum?.enabled) rows.push(...dehumRow(r!.dehum));
+  if (r!.deplosive?.enabled) rows.push(...deplosiveRow(r!.deplosive));
+  if (r!.denoise?.enabled) rows.push(...denoiseRow(r!.denoise));
   return rows;
 }
 
@@ -224,6 +298,7 @@ export function packBusEffectRows(fx: BusEffect[] | undefined, rowMap?: BusRowMa
 export function packDuckRow(duck: LaneDuckSettings, keyIndex: number): number[] {
   return fxRow('ducker', {
     key: keyIndex,
+    mode: MIX_DUCK_KEY[duck.keyMode ?? 'level'],
     rangeDb: duck.depthDb,
     thresholdDb: duck.thresholdDb,
     attack: duck.attack,

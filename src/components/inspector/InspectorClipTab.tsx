@@ -16,6 +16,12 @@ import { InspectorClipTrimSection } from './InspectorClipTrimSection';
 import { InspectorClipVideoToolsSection } from './InspectorClipVideoToolsSection';
 import { InspectorSegmentSection } from './InspectorSegmentSection';
 import type { ClipValues } from './types';
+import { LazyBoundary, lazyNamed } from '../LazyBoundary';
+
+const InspectorClipRestorationSection = lazyNamed(
+  () => import('./InspectorClipRestorationSection'),
+  'InspectorClipRestorationSection',
+);
 
 export interface InspectorClipTabProps {
   clip: Clip;
@@ -129,6 +135,11 @@ export function InspectorClipTab(props: InspectorClipTabProps) {
           effects={clip.audioEffects}
           onChange={props.onAudioEffectsChange}
         />
+      )}
+      {clip.hasAudio !== false && !clip.stillImage && clip.source?.type !== 'sequence' && (
+        <LazyBoundary label="Restoration" fallback={null}>
+          <InspectorClipRestorationSection clip={clip} />
+        </LazyBoundary>
       )}
       <InspectorClipVideoToolsSection
         clip={clip}

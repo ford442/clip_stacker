@@ -226,6 +226,24 @@ describe('insert effects on the schedule', () => {
   });
 });
 
+describe('clip restoration on the schedule', () => {
+  const denoise = { enabled: true, amount: 1, reductionDb: 30 };
+
+  it('carries an active chain (normalized) and drops a bypassed one', () => {
+    const [wet] = buildAudioSchedule([makeClip('a', 2, { audioRestoration: { denoise: { ...denoise, amount: 7 } } })], [], []);
+    expect(wet!.audioRestoration).toEqual({ denoise });
+    const [dry] = buildAudioSchedule([makeClip('a', 2, { audioRestoration: { denoise: { ...denoise, enabled: false } } })], [], []);
+    expect(dry!.audioRestoration).toBeUndefined();
+  });
+
+  it('treats a restoration edit as a structure change (the restored buffer changes)', () => {
+    const base = buildAudioSchedule([makeClip('a', 2, { audioRestoration: { denoise } })], [], []);
+    const edited = buildAudioSchedule([makeClip('a', 2, { audioRestoration: { denoise: { ...denoise, amount: 0.5 } } })], [], []);
+    expect(schedulesMatchStructure(base, edited)).toBe(false);
+    expect(schedulesMatchStructure(base, buildAudioSchedule([makeClip('a', 2, { audioRestoration: { denoise } })], [], []))).toBe(true);
+  });
+});
+
 describe('lane mute (#168 Phase A)', () => {
   const base = makeClip('base', 4);
   const overlay = makeClip('overlay', 2, { layerIndex: 1, timelineStart: 5 });

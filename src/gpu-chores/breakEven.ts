@@ -27,6 +27,12 @@ export const WORKER_MIN_PIXELS = 256 * 256;
 /** Downsample: dest must be this much smaller than source to bother with GPU. */
 export const DOWNSAMPLE_MIN_REDUCTION = 4;
 
+/**
+ * stft_magnitude GPU floor (spectra). Each spectrum is 11 butterfly stages
+ * over 2048 points against an 8 KiB upload, so the GPU wins early.
+ */
+export const STFT_GPU_MIN_SPECTRA = 64;
+
 /** separable_blur GPU floor: pixelCount * radius. */
 export const BLUR_GPU_MIN_COST = 2_000_000;
 
@@ -107,6 +113,7 @@ function meetsGpuBreakEven(
   },
 ): boolean {
   const pixels = pixelCount(options.width, options.height);
+  if (op === 'stft_magnitude') return options.width >= STFT_GPU_MIN_SPECTRA;
   if (op === 'luma_histogram_bt709' || op === 'vectorscope_uv') {
     // Both are one atomic add per pixel with a ≤64 KiB readback; the upload is
     // the whole cost, so they share the histogram break-even.

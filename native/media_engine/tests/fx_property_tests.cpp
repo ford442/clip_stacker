@@ -66,7 +66,8 @@ double field(Rng& r, double lo, double hi) {
 
 std::vector<double> random_row(Rng& r, int lanes_before) {
   std::vector<double> row(MIX_FX_STRIDE, 0.0);
-  row[MIX_FX_KIND] = r.below(12);  // 0 and 11 are unknown kinds
+  // 0 and 15 are unknown kinds; 14 (de-click) is clip-only, skipped on a bus.
+  row[MIX_FX_KIND] = r.below(16);
   row[MIX_FX_ENABLED] = r.chance(0.85) ? 1 : 0;
   row[MIX_FX_FREQ] = field(r, 10, 24000);
   row[MIX_FX_GAIN_DB] = field(r, -24, 24);
@@ -79,6 +80,8 @@ std::vector<double> random_row(Rng& r, int lanes_before) {
   row[MIX_FX_HOLD] = field(r, 0, 0.5);
   row[MIX_FX_RANGE_DB] = field(r, 0, 100);
   row[MIX_FX_KEY] = r.below(lanes_before + 3) - 2;
+  row[MIX_FX_AMOUNT] = field(r, 0, 1);
+  row[MIX_FX_MODE] = r.chance(0.9) ? r.below(9) : field(r, -10, 10);
   return row;
 }
 
@@ -88,6 +91,8 @@ std::vector<double> retuned(Rng& r, const std::vector<double>& row) {
   next[MIX_FX_KIND] = row[MIX_FX_KIND];
   next[MIX_FX_ENABLED] = row[MIX_FX_ENABLED];
   next[MIX_FX_KEY] = row[MIX_FX_KEY];
+  // The duck's key mode is structure (a voice key adds a look-ahead).
+  if (row[MIX_FX_KIND] == MIX_FX_DUCKER) next[MIX_FX_MODE] = row[MIX_FX_MODE];
   if (row[MIX_FX_KIND] == MIX_FX_LIMITER) next[MIX_FX_ATTACK] = row[MIX_FX_ATTACK];
   return next;
 }
@@ -214,6 +219,8 @@ bool is_eq(double kind) {
  * Peak a chain can deliver for an input peak `peak`: each EQ section at most
  * x300 (+24 dB with a Q-30 resonance and its transient overshoot), a
  * compressor at most its make-up (<= +24 dB), a de-esser's moving shelf x2,
+ * a de-hum's notch cascade x300 (like an EQ section), a de-plosive's
+ * cross-fade to a 4th-order high-pass x2, a denoiser's overlap-add x4,
  * gates and ducks <= 1, and a limiter's output clamp resets the bound to its
  * ceiling (<= 0 dBFS).
  */
@@ -227,8 +234,12 @@ double chain_bound(const Case& k, int first, int count, double peak) {
       peak *= 300.0;
     } else if (kind == MIX_FX_COMPRESSOR) {
       peak *= 15.9;
-    } else if (kind == MIX_FX_DEESSER) {
+    } else if (kind == MIX_FX_DEESSER || kind == MIX_FX_DEPLOSIVE) {
       peak *= 2.0;
+    } else if (kind == MIX_FX_DEHUM) {
+      peak *= 300.0;
+    } else if (kind == MIX_FX_DENOISE) {
+      peak *= 4.0;
     } else if (kind == MIX_FX_LIMITER) {
       peak = std::min(peak, 1.0);
     } else {

@@ -21,6 +21,11 @@ import {
   clipAudioEffectsActive,
   normalizeClipAudioEffects,
 } from './audioEffects';
+import {
+  clipAudioRestorationActive,
+  normalizeClipAudioRestoration,
+  restorationSignature,
+} from './audioRestoration';
 
 export type { AudioScheduleEntry } from './scheduleEntry';
 
@@ -61,6 +66,9 @@ function entryFromClip(
   const audioEffects = clipAudioEffectsActive(clip.audioEffects)
     ? normalizeClipAudioEffects(clip.audioEffects)
     : undefined;
+  const audioRestoration = clipAudioRestorationActive(clip.audioRestoration)
+    ? normalizeClipAudioRestoration(clip.audioRestoration)
+    : undefined;
   return {
     clipId: clip.id,
     objectUrl: clip.objectUrl,
@@ -79,6 +87,7 @@ function entryFromClip(
       : {}),
     ...(automation?.pan?.length ? { panAutomation: automation.pan } : {}),
     ...(audioEffects ? { audioEffects } : {}),
+    ...(audioRestoration ? { audioRestoration } : {}),
     ...(rateRemap
       ? {
           rateRemap: true,
@@ -281,6 +290,7 @@ export function schedulesMatchStructure(
       !keyframesMatch(left.panAutomation, right.panAutomation) ||
       // Insert changes swap the processed buffer, so live gain updates are not enough.
       audioEffectsSignature(left.audioEffects) !== audioEffectsSignature(right.audioEffects) ||
+      restorationSignature(left.audioRestoration) !== restorationSignature(right.audioRestoration) ||
       !keyframesMatch(
         left.rateRemapClip?.automation?.playbackRate,
         right.rateRemapClip?.automation?.playbackRate,

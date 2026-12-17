@@ -52,7 +52,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   auto add_rows = [&](int count, int lanes_before) {
     for (int i = 0; i < count; ++i) {
       std::vector<double> row(MIX_FX_STRIDE);
-      row[MIX_FX_KIND] = in.byte() % 12;
+      row[MIX_FX_KIND] = in.byte() % 15;
       row[MIX_FX_ENABLED] = in.byte() & 1;
       for (int f = MIX_FX_FREQ; f < MIX_FX_STRIDE; ++f) row[f] = in.f64();
       if (in.byte() & 1) row[MIX_FX_KEY] = static_cast<int>(in.byte() % (lanes_before + 3)) - 2;
@@ -150,5 +150,56 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (finite_in) check_output(planar.data(), planar.size(), kNoBound);
     insert_chain_destroy(chain);
   }
+
+  // The same rows as a clip restoration session (de-click, de-hum,
+  // de-plosive, denoiser; the rest are skipped), mono or stereo, in fuzzed
+  // blocks: every output sample is finite and not subnormal.
+  const int channels = 1 + (in.byte() & 1);
+  bool any_stage = false;
+  for (int r = 0; r < buses[MIX_BUS_FX_COUNT]; ++r) {
+    const double* row = effects.data() + static_cast<size_t>(r) * MIX_FX_STRIDE;
+    const double kind = row[MIX_FX_KIND];
+    any_stage = any_stage || (row[MIX_FX_ENABLED] != 0.0 && (kind == MIX_FX_DECLICK || kind == MIX_FX_DEHUM ||
+                                                             kind == MIX_FX_DEPLOSIVE || kind == MIX_FX_DENOISE));
+  }
+  RestorationSession* session = restoration_session_create(rate, channels, effects.data(), buses[MIX_BUS_FX_COUNT]);
+  if (session) {
+    const int block = 1 + in.byte() * 37;
+    std::vector<float> scratch(static_cast<size_t>(block) * channels);
+    for (int begin = 0; begin < frames; begin += block) {
+      const int n = std::min(block, frames - begin);
+      for (int c = 0; c < channels; ++c) {
+        for (int i = 0; i < n; ++i) {
+          scratch[static_cast<size_t>(c) * n + i] = lane_pcm[2 * static_cast<size_t>(begin + i) + c];
+        }
+      }
+      if (restoration_session_process(session, scratch.data(), n, channels) != 0) __builtin_trap();
+      // An empty chain is an identity; any stage flushes non-finite and subnormal samples.
+      if (any_stage) check_output(scratch.data(), static_cast<size_t>(n) * channels, kNoBound);
+    }
+    restoration_session_destroy(session);
+  }
+
+  // Analysis entry points over the raw (possibly non-finite) first lane.
+  std::vector<float> mono(static_cast<size_t>(frames));
+  for (int i = 0; i < frames; ++i) mono[static_cast<size_t>(i)] = lane_pcm[2 * static_cast<size_t>(i)];
+  double hum[2] = {0, 0};
+  if (hum_detect(mono.data(), frames, rate, hum, 2) == 2 && !(hum[0] == 0.0 || (hum[0] >= 40.0 && hum[0] <= 70.0))) {
+    __builtin_trap();
+  }
+  VoiceDetectorHandle* voice = voice_detector_create();
+  if (voice) {
+    float readings[64];
+    const int got = voice_detector_process(voice, mono.data(), std::min(frames, 64 * MIX_VOICE_HOP_FRAMES), 1, readings, 64);
+    for (int i = 0; i < got; ++i) {
+      if (!(readings[i] >= 0.f && readings[i] <= 1.f)) __builtin_trap();
+    }
+    voice_detector_destroy(voice);
+  }
+  const int fft = 64 << (in.byte() % 6);
+  const int hop = 1 + in.byte() * 4;
+  std::vector<float> spectra(static_cast<size_t>(fft / 2 + 1) * 8);
+  const int got = spectrum_power_db(mono.data(), frames, fft, hop, spectra.data(), static_cast<int>(spectra.size()));
+  if (got < 0 && got != CS_EINVAL) __builtin_trap();
   return 0;
 }

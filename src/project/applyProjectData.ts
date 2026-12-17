@@ -40,6 +40,7 @@ import { deserializeTextOverlays, usesPixelLayoutForProject } from './applyTextO
 import type { AppliedProjectData, ApplyProjectDataOptions } from './types';
 import { normalizeClipAutomation } from '../timeline/clipAutomation';
 import { normalizeClipAudioEffects } from '../audio/audioEffects';
+import { normalizeClipAudioRestoration } from '../audio/audioRestoration';
 import { normalizeBusEffects, normalizeLaneDuck, normalizeMasterBus, pruneEffectAutomation } from '../audio/audioBus';
 import { createCaptionId, normalizeCaptions } from '../captions/subtitles';
 import { createSequenceClip, syncSequenceDurations } from '../timeline/sequenceModel';
@@ -489,6 +490,9 @@ export async function applyProjectData(
     const audioEffects = normalizeClipAudioEffects(savedClip.audioEffects);
     if (audioEffects) liveClip.audioEffects = audioEffects;
     else delete liveClip.audioEffects;
+    const audioRestoration = normalizeClipAudioRestoration(savedClip.audioRestoration);
+    if (audioRestoration) liveClip.audioRestoration = audioRestoration;
+    else delete liveClip.audioRestoration;
     if (usesPixelLayout && (savedClip.layerIndex ?? 0) > 0) {
       Object.assign(liveClip, migratePixelClipLayout(liveClip, layoutReference));
     }

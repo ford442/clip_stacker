@@ -59,6 +59,23 @@ test('every assembled shader compiles without errors or warnings', async ({ page
   });
 });
 
+test('the stft_magnitude compute shader matches the kiss_fft golden', async ({ page }) => {
+  await openHarness(page);
+  const report = await page.evaluate(() => window.clipStacker!.test!.stftMagnitudeParity());
+  test.info().annotations.push({
+    type: 'stft parity',
+    description:
+      `${report.spectra} spectra: worst ${report.inRange.toExponential(2)} dB within 50 dB of each peak ` +
+      `(${(report.comparedShare * 100).toFixed(1)}% of bins), ${report.all.toExponential(2)} dB over all; ` +
+      `the f64 reference ${report.referenceInRange.toExponential(2)} dB`,
+  });
+  // Both sides are f32 transforms; below 50 dB under a spectrum's peak the
+  // golden's own rounding dominates, so every bin is bounded loosely.
+  expect(report.comparedShare).toBeGreaterThan(0.9);
+  expect(report.inRange).toBeLessThan(1e-3);
+  expect(report.all).toBeLessThan(0.05);
+});
+
 test('the WGSL automation curve sampler matches the TS reference', async ({ page }) => {
   await openHarness(page);
   const reports = await page.evaluate(async () => {

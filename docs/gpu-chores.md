@@ -15,10 +15,34 @@ This is **not**:
 | `luma_histogram_bt709` | 256×u32 + auto levels | Inspector exposure peek |
 | `downsample_2d` | small RGBA | Library / scrubber posters (96×54) |
 | `separable_blur` | RGBA | Optional UI soft masks |
+| `stft_magnitude` | `spectra × 1025` f32 dB | Inspector clip spectrogram (before / after restoration) |
 
 Rec.709 luma uses encoded sRGB weights `0.2126 / 0.7152 / 0.0722` (Chromashift / WebGPU fundamentals). Downsample golden is bilinear; Canvas2D `drawImage` may differ slightly (mipmaps) — MAE &lt; 4/channel is the documented tolerance.
 
 Workgroups: `@workgroup_size(8, 8)`.
+
+### `stft_magnitude`
+
+The job carries mono `samples` (f32) and a `hop`; the result's `spectrogram`
+holds one row of 1025 power values per 2048-frame window
+(`stftSpectrumCount`), `10·log10(|X|²)` with a −200 dB floor.
+
+- **GPU** (`shaders/stftMagnitude.wgsl`): one workgroup of 256 threads per
+  spectrum, Hann window, bit-reversed load into two 2048-entry `f32` arrays in
+  workgroup memory (exactly 16 KiB, the WebGPU minimum), radix-2 butterflies
+  with a barrier per stage. The window and twiddles are built in f64 on the
+  CPU and uploaded, so the shader takes no `sin` / `cos`. Hops above 2048 are
+  packed window by window before upload.
+- **CPU golden** (`cpu/stftMagnitude.ts`): the same radix-2 in f64; the unit
+  test and `e2e/shaders.spec.ts` (`stftMagnitudeParity` in the harness, on the
+  device) compare against kiss_fft (`spectrum_power_db` in the media engine)
+  within 1e-3 dB for every bin within 50 dB of its spectrum's peak — kiss_fft
+  is f32, so its deepest bins are only good to a few hundredths of a dB.
+- **Output is an f32 readback**, not an `r16float` texture: f16 holds about
+  three decimal digits (~0.06 dB at −100 dB), which cannot meet the golden,
+  and the spectrogram is drawn on the CPU from the values. In the preview
+  worker the samples go over `chore-jobs` without a bitmap.
+- GPU from `STFT_GPU_MIN_SPECTRA` (64) spectra.
 
 ## Backends
 
@@ -36,6 +60,7 @@ WebGL2 is deferred on purpose: do not dual-hot GL + WebGPU on the same clip pixe
 | histogram | source ≥ **1 MP** and a device is adopted |
 | downsample | source ≥ **1 MP** and dest area ≤ source/4 |
 | blur | `pixels * radius` ≥ 2e6 |
+| stft | ≥ **64** spectra |
 
 Below 256², skip the Worker too (postMessage overhead). Kill switch: `?no_gpu_compute`.
 

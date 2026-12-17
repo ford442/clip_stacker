@@ -5,6 +5,7 @@ import { VECTORSCOPE_SIZE, vectorscopeUv } from './vectorscope';
 import type { GpuChoreJob, GpuChoreResult } from '../types';
 
 export function runCpuJob(job: GpuChoreJob, reason: string): GpuChoreResult {
+  // stft_magnitude has its own runner (`stftCpuJob`), loaded on demand.
   const pixels = requirePixels(job);
   if (job.op === 'luma_histogram_bt709') {
     const histogram = lumaHistogramBt709(pixels, job.width, job.height);

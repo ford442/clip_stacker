@@ -61,6 +61,23 @@ export function LaneDuckPicker({ label, isAudioLane, duck, candidates, disabled 
         <p className="inspector-warning">The key lane was removed: this duck is ignored until you pick another.</p>
       )}
       {sidechain && (
+        <label title="Voice: duck only while the key lane carries speech (RNNoise's voice probability), so a door slam or a beep on it does not duck this lane. Listens 200 ms ahead, which delays every lane that much.">
+          Key on
+          <select
+            value={sidechain.keyMode ?? 'level'}
+            disabled={disabled}
+            aria-label={`${label} duck key`}
+            onChange={(e) => {
+              const { keyMode: _keyMode, ...rest } = sidechain;
+              onChange(e.target.value === 'voice' ? { ...rest, keyMode: 'voice' } : rest, false);
+            }}
+          >
+            <option value="level">Level (any sound on the key lane)</option>
+            <option value="voice">Voice (speech on the key lane)</option>
+          </select>
+        </label>
+      )}
+      {sidechain && (
         <div className="inspector-fx-row">
           <AutomatedFxField tail="duck.depthDb" label="Depth (dB)" value={sidechain.depthDb} {...DUCK_LIMITS.depthDb} step={0.5} disabled={disabled} title="How far this lane drops while the key plays." onCommit={(depthDb) => set({ depthDb })} />
           <AutomatedFxField tail="duck.thresholdDb" label="Threshold (dB)" value={sidechain.thresholdDb} {...DUCK_LIMITS.thresholdDb} step={0.5} disabled={disabled} title="The key lane counts as playing above this peak level." onCommit={(thresholdDb) => set({ thresholdDb })} />

@@ -21,6 +21,7 @@
 #include "curve.h"
 #include "effects.h"
 #include "loudness.h"
+#include "restoration.h"
 
 #include <limits>
 #include <vector>
@@ -65,7 +66,8 @@ class BusChain {
   void restart_peaks();
 
  private:
-  enum Kind : int { kBiquad, kCompressor, kGate, kDeEsser, kLimiter };
+  // Below 8: a limiter's structure code packs its latency above the kind.
+  enum Kind : int { kBiquad, kCompressor, kGate, kDeEsser, kLimiter, kDenoise, kDeHum, kDePlosive };
   struct Stage {
     Kind kind;
     int index;
@@ -77,8 +79,8 @@ class BusChain {
    */
   template <typename Visit>
   bool walk(const double* rows, int count, const double** ducker, Visit&& visit) const;
-  /** Append the stage `row` builds (nothing for a limiter whose design fails). */
-  void build_stage(const double* row, double kind, double sample_rate, int channels);
+  /** Append the stage `row` builds (nothing for a limiter whose design fails); false on OOM. */
+  bool build_stage(const double* row, double kind, double sample_rate, int channels);
   /** Kind sequence plus limiter look-aheads: what `retune` must match. */
   bool signature(const double* rows, int count, std::vector<long long>* out, const double** ducker) const;
 
@@ -93,6 +95,9 @@ class BusChain {
   std::vector<Gate> gates_;
   std::vector<DeEsser> deessers_;
   std::vector<Limiter> limiters_;
+  std::vector<Denoiser> denoisers_;
+  std::vector<DeHum> dehums_;
+  std::vector<DePlosive> deplosives_;
 };
 
 struct BusLayout {
@@ -149,8 +154,15 @@ class BusGraph {
     int pdc_frames = 0;
     int pdc_pos = 0;
     bool has_duck = false;
+    /** The duck keys on `key`'s voice probability (`MIX_DUCK_KEY_VOICE`), not its level alone. */
+    bool duck_voice = false;
     Ducker duck;
     int key = -1;
+    /** Index into `voices_` when a voice-keyed duck keys on this lane, else -1. */
+    int voice = -1;
+    /** `voice_delay_` interleaved frames: the look-ahead the voice detectors hear past. */
+    std::vector<float> look;
+    int look_pos = 0;
     /** Index of this lane's output tap, or -1. */
     int tap = -1;
   };
@@ -198,6 +210,14 @@ class BusGraph {
   float output_gain_ = 1.f;
   std::vector<Lane> lanes_;
   std::vector<float> lane_out_;
+  /** RNNoise voice detectors on the lanes voice-keyed ducks listen to. */
+  std::vector<VoiceDetector> voices_;
+  /**
+   * With a voice-keyed duck, every lane is delayed this much more after its
+   * delay compensation; the detectors listen before that delay, so a duck
+   * decides on a voice window centred on the frame it ducks. 0 otherwise.
+   */
+  int voice_delay_ = 0;
   BusChain master_;
   BusChain final_;
   LoudnessMeter meter_;

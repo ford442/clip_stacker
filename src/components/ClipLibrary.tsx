@@ -190,6 +190,7 @@ function ClipGroupBlock({ group, onToggleVariant, onDelete }: ClipGroupBlockProp
 const MemoClipGroupBlock = memo(ClipGroupBlock);
 
 const IntercutModal = lazyNamed(() => import('./IntercutModal'), 'IntercutModal');
+const LoudnessMatchPanel = lazyNamed(() => import('./LoudnessMatchPanel'), 'LoudnessMatchPanel');
 
 interface Props extends ClipLibraryActions {
   onGenerateIntercut: (config: IntercutGeneratorConfig) => Promise<boolean>;
@@ -247,6 +248,9 @@ function ClipLibraryImpl({ onToggleVariant, onDelete, onGenerateIntercut, onBatc
       )}
       <AutoCutPanel />
       <SequencesPanel />
+      <LazyBoundary label="Match loudness" fallback={null}>
+        <LoudnessMatchPanel />
+      </LazyBoundary>
       <ProxyPlaybackToggle />
       {videoCount > 0 && (
         <div className="clip-batch">
