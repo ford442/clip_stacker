@@ -77,12 +77,12 @@ function sequenceFields(state: SequenceEditorState): SequenceEditorState {
 export function createEditorSequenceActions(
   get: Get,
   set: Set,
-  pushHistory: () => void,
+  pushHistory: (label: string) => void,
 ): Omit<EditorSequenceActions, 'sequences' | 'sequencePath' | 'rootStash'> {
-  /** Apply a result; `undoable` pushes one history step first. */
-  const apply = (result: SequenceEditResult, undoable: boolean, keepSelection = false): string | null => {
+  /** Apply a result; a `label` pushes one history step first. */
+  const apply = (result: SequenceEditResult, label: string | null, keepSelection = false): string | null => {
     if (!result.ok) return result.reason;
-    if (undoable) pushHistory();
+    if (label !== null) pushHistory(label);
     const selected = get().selectedClipId;
     const stillThere = selected !== null && result.state.clips.some((clip) => clip.id === selected);
     set({ ...sequenceFields(result.state), selectedClipId: keepSelection && stillThere ? selected : null });
@@ -90,8 +90,8 @@ export function createEditorSequenceActions(
   };
 
   return {
-    enterSequence: (sequenceId) => apply(enterSequenceIn(get(), sequenceId), false),
-    exitSequence: () => apply(exitSequenceIn(get()), false),
+    enterSequence: (sequenceId) => apply(enterSequenceIn(get(), sequenceId), null),
+    exitSequence: () => apply(exitSequenceIn(get()), null),
     exitToRootSequence: () => {
       const state = get();
       if (state.sequencePath.length === 0) return;
@@ -106,20 +106,20 @@ export function createEditorSequenceActions(
         name: request.name ?? nextSequenceName(state.sequences),
         sequenceClipId,
       });
-      const refused = apply(result, true);
+      const refused = apply(result, 'Nest clips');
       if (refused === null) set({ selectedClipId: sequenceClipId });
       return refused;
     },
-    placeSequence: (sequenceId) => apply(placeSequenceIn(get(), sequenceId), true, true),
+    placeSequence: (sequenceId) => apply(placeSequenceIn(get(), sequenceId), 'Place sequence', true),
     createSequence: (name) => {
       const state = get();
       const id = `${SEQUENCE_ID_PREFIX}${createClipId()}`;
       const created = createSequenceIn(state, { id, name: name?.trim() || nextSequenceName(state.sequences) });
-      apply(created, true, true);
-      apply(enterSequenceIn(get(), id), false);
+      apply(created, 'Create sequence', true);
+      apply(enterSequenceIn(get(), id), null);
       return id;
     },
-    renameSequence: (sequenceId, name) => apply(renameSequenceIn(get(), sequenceId, name), true, true),
-    deleteSequence: (sequenceId) => apply(deleteSequenceIn(get(), sequenceId), true, true),
+    renameSequence: (sequenceId, name) => apply(renameSequenceIn(get(), sequenceId, name), 'Rename sequence', true),
+    deleteSequence: (sequenceId) => apply(deleteSequenceIn(get(), sequenceId), 'Delete sequence', true),
   };
 }

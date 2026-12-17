@@ -133,10 +133,10 @@ async function loadProject(json: Project | string): Promise<void> {
     selectedClipId: null,
     masterAudio: applied.masterAudio,
     ...(applied.masterBus ? { masterBus: applied.masterBus } : {}),
+    finishing: applied.finishing,
+    colorManagement: applied.colorManagement,
+    timecode: applied.timecode,
   });
-  settingsStore.getState().setFinishing(applied.finishing);
-  settingsStore.getState().setColorManagement(applied.colorManagement);
-  settingsStore.getState().setTimecode(applied.timecode);
 }
 
 function outputSize(): { width: number; height: number } {

@@ -12,7 +12,7 @@ import {
   renameFinishingPreset,
   saveCurrentFinishingAsPreset,
 } from './finishingPresetStore';
-import { DEFAULT_FINISHING, normalizeFinishingSettings } from '../finishing/finishing';
+import { DEFAULT_FINISHING, normalizeFinishingSettings, type FinishingSettings } from '../finishing/finishing';
 import { BUILT_IN_FINISHING_PRESETS } from '../finishing/finishingPresets';
 import {
   APPLY_FINISHING_PRESET_EVENT,
@@ -33,8 +33,8 @@ const withSharpen = () =>
 beforeEach(() => {
   localStorage.clear();
   __reloadFinishingPresetsForTests();
-  __resetEditorStoreForTests();
   settingsStore.setState({ finishing: structuredClone(DEFAULT_FINISHING) });
+  __resetEditorStoreForTests();
   renderJobStore.setState({ status: '' });
 });
 
@@ -126,9 +126,15 @@ describe('user finishing presets', () => {
   });
 });
 
+/** Start a test from this grade with an empty history. */
+function startWith(grade: FinishingSettings): void {
+  settingsStore.setState({ finishing: grade });
+  __resetEditorStoreForTests();
+}
+
 describe('applying presets with undo', () => {
   it('applying is one undo step; redo re-applies', () => {
-    settingsStore.setState({ finishing: withSharpen() });
+    startWith(withSharpen());
     const before = finishing();
     applyFinishingPresetDocument(BUILT_IN_FINISHING_PRESETS[1]!);
     const after = finishing();
@@ -143,11 +149,17 @@ describe('applying presets with undo', () => {
     expect(finishing()).toEqual(after);
   });
 
-  it('other undo steps leave finishing alone (existing behaviour)', () => {
+  it('a manual finishing edit is an undo step of its own, in order with timeline edits', () => {
     editorStore.getState().addTrack('video');
+    const lanes = editorStore.getState().tracks.length;
     settingsStore.setState({ finishing: withSharpen() }); // a manual finishing edit
-    editorStore.getState().undo(); // undo the track add
-    expect(finishing()).toEqual(withSharpen());
+    expect(editorStore.getState().undoLabel).toMatch(/^Adjust /);
+    editorStore.getState().undo(); // the finishing edit
+    expect(finishing()).toEqual(DEFAULT_FINISHING);
+    expect(editorStore.getState().tracks).toHaveLength(lanes);
+    editorStore.getState().undo(); // the track add
+    expect(editorStore.getState().tracks).toHaveLength(lanes - 1);
+    editorStore.getState().redo();
     editorStore.getState().redo();
     expect(finishing()).toEqual(withSharpen());
   });
@@ -163,7 +175,7 @@ describe('applying presets with undo', () => {
   });
 
   it('an invalid preset changes nothing and records no history', () => {
-    settingsStore.setState({ finishing: withSharpen() });
+    startWith(withSharpen());
     const result = applyFinishingPresetInput('{"finishing": {"grain": {"amount": 7}}}');
     expect(result.ok).toBe(false);
     expect(result.errors[0]).toMatch(/finishing\.grain\.amount is 7/);

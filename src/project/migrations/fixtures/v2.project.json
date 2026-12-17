@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 2,
+  "tracks": [
+    {
+      "id": "v1",
+      "kind": "video",
+      "label": "Video 1",
+      "items": [
+        { "clipId": "a", "startTime": 0 },
+        { "clipId": "b", "startTime": 5 }
+      ]
+    }
+  ],
+  "clips": [
+    {
+      "id": "a",
+      "title": "Shot A",
+      "kind": "video",
+      "duration": 5,
+      "trimStart": 0,
+      "trimEnd": null,
+      "videoFadeIn": 0,
+      "videoFadeOut": 0,
+      "audioFadeIn": 0,
+      "audioFadeOut": 0,
+      "fileName": "a.mp4"
+    },
+    {
+      "id": "b",
+      "title": "Shot B",
+      "kind": "video",
+      "duration": 4,
+      "trimStart": 0.5,
+      "trimEnd": 3.5,
+      "videoFadeIn": 0,
+      "videoFadeOut": 0,
+      "audioFadeIn": 0,
+      "audioFadeOut": 0,
+      "fileName": "b.mp4"
+    }
+  ],
+  "transitions": [],
+  "textOverlays": [
+    {
+      "id": "lower-third",
+      "text": "Name",
+      "fontsize": 36,
+      "fontcolor": "#ffffff",
+      "x": 0.05,
+      "y": 0.8,
+      "scrolling": false,
+      "scrollSpeed": 20,
+      "box": true,
+      "boxColor": "black@0.5"
+    }
+  ],
+  "captions": [{ "id": "cue-1", "startSec": 0, "endSec": 2, "text": "Hello" }]
+}

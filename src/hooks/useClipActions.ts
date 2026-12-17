@@ -74,7 +74,7 @@ export function useClipActions({
       setStatus(result.reason);
       return;
     }
-    editorStore.getState().commitEdit(result.state);
+    editorStore.getState().commitEdit(result.state, `Duplicate ${source.title}`);
     setSelectedClipId(copy.id);
     // Park the playhead on the copy's output position (the timeline clock).
     const placed = findClipTrack(result.state.tracks, copy.id);
@@ -131,7 +131,7 @@ export function useClipActions({
       return;
     }
 
-    pushHistory();
+    pushHistory(`Split ${source.title}`);
     const [left, right] = split;
     const rightOutputStart =
       placed.start + outputLocalAtSourceOffset(source, snappedTime - source.trimStart);
@@ -225,7 +225,7 @@ export function useClipActions({
             ...(isImage ? { stillImage: true } : {}),
           };
           if (!pushedHistory) {
-            pushHistory();
+            pushHistory(files.length === 1 ? `Import ${file.name}` : `Import ${files.length} files`);
             pushedHistory = true;
           }
           editorStore.getState().addClip(newClip);
@@ -286,7 +286,7 @@ export function useClipActions({
           remoteSourceUrl: item.url,
           ...(isImage ? { stillImage: true } : {}),
         };
-        pushHistory();
+        pushHistory(`Add ${item.name}`);
         editorStore.getState().addClip(newClip);
         setSelectedClipId(newClip.id);
         setOutputUrl(null);
@@ -302,7 +302,7 @@ export function useClipActions({
 
   const handleToggleVariant = useCallback(
     (groupId: string, variant: "A" | "B") => {
-      pushHistory();
+      pushHistory(`Switch to variant ${variant}`);
       setClipGroups((prev) =>
         prev.map((g) =>
           g.id === groupId ? { ...g, activeVariant: variant } : g,

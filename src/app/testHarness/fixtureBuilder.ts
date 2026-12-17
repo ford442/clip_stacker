@@ -82,10 +82,10 @@ export function resetFixtureProject(): void {
     masterAudioMarkers: [],
     selectedClipId: null,
     masterAudio: null,
+    finishing: DEFAULT_FINISHING,
+    colorManagement: DEFAULT_COLOR_MANAGEMENT,
+    timecode: DEFAULT_PROJECT_TIMECODE,
   });
-  settingsStore.getState().setFinishing(DEFAULT_FINISHING);
-  settingsStore.getState().setColorManagement(DEFAULT_COLOR_MANAGEMENT);
-  settingsStore.getState().setTimecode(DEFAULT_PROJECT_TIMECODE);
 }
 
 export function setFixtureResolution(resolution: string): void {

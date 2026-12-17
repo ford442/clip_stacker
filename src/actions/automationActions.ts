@@ -4,7 +4,8 @@
  * `editorStore`, the finishing grade in `settingsStore`. Each call is one
  * undo step (`commitProjectEdit`, which also restores finishing when the
  * lane lives there); a drag passes a `coalesce` key so its stream of edits
- * folds into the step its first edit opened. A recording pass commits once,
+ * folds into the step its first edit opened (a pointer drag is one gesture
+ * anyway, see `history/patchHistory.ts`). A recording pass commits once,
  * at its end.
  */
 
@@ -24,10 +25,6 @@ import {
   type AutomationOwners,
   type ParamTarget,
 } from '../automation/paramAccess';
-
-/** How long a coalesced drag stays one undo step after its last edit. */
-const COALESCE_MS = 500;
-const sessions = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function automationOwners(): AutomationOwners {
   const editor = editorStore.getState();
@@ -74,19 +71,12 @@ export function setParamKeyframes(
     throw error;
   }
   const { finishing, ...editor } = edit;
-  if (coalesce !== undefined && sessions.has(coalesce)) {
-    editorStore.setState(editor);
-    if (finishing) settingsStore.getState().setFinishing(finishing);
-  } else {
-    editorActions.commitProjectEdit(editor, finishing);
-  }
-  if (coalesce !== undefined) {
-    clearTimeout(sessions.get(coalesce));
-    sessions.set(
-      coalesce,
-      setTimeout(() => sessions.delete(coalesce), COALESCE_MS),
-    );
-  }
+  const label = `Edit ${getAutomatableParam(paramId)?.label ?? 'automation'} automation`;
+  editorActions.commitProjectEdit(editor, {
+    ...(finishing ? { finishing } : {}),
+    label,
+    ...(coalesce !== undefined ? { coalesce } : {}),
+  });
   return null;
 }
 
@@ -117,7 +107,7 @@ export function automationSnap(pixelsPerSecond: number): GraphSnap {
 
 let sessionCount = 0;
 
-/** A fresh coalesce key: every edit made under it within the window is one undo step. */
+/** A fresh coalesce key: every edit made under it, until another step starts, is one undo step. */
 export function automationSession(prefix: string): string {
   sessionCount += 1;
   return `${prefix}:${sessionCount}`;

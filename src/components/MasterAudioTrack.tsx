@@ -63,7 +63,7 @@ export function MasterAudioTrack({
     const objectUrl = URL.createObjectURL(file);
     try {
       const info = await getMediaInfo(file);
-      editorActions.pushHistory();
+      editorActions.pushHistory('Set master audio');
       editorActions.setMasterAudio({
         file,
         objectUrl,
@@ -86,7 +86,7 @@ export function MasterAudioTrack({
   );
 
   const handleRemove = useCallback(() => {
-    editorActions.pushHistory();
+    editorActions.pushHistory('Remove master audio');
     // The URL is not revoked here: undo can bring this master track back.
     // `resetHistory` revokes it once no history entry can reference it.
     editorActions.setMasterAudio(null);

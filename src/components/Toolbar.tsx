@@ -9,7 +9,7 @@ import { ProgressBar } from './ProgressBar';
 import { FileMenu } from './interchange/FileMenu';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { settingsActions, settingsStore, useCanRedo, useCanUndo } from '../store';
+import { settingsActions, settingsStore, useCanRedo, useCanUndo, useRedoLabel, useUndoLabel } from '../store';
 import { renderJobStore } from '../store/renderJobStore';
 import { renderCacheStore } from '../store/renderCacheStore';
 
@@ -49,6 +49,8 @@ export const Toolbar = forwardRef<{ triggerLoadDialog: () => void }, Props>(func
 ) {
   const canUndo = useCanUndo();
   const canRedo = useCanRedo();
+  const undoLabel = useUndoLabel();
+  const redoLabel = useRedoLabel();
   const { forceFFmpeg, useCanvasRenderer, audioReactive, forceReencode } = useStore(
     settingsStore,
     useShallow((s) => ({
@@ -196,7 +198,7 @@ export const Toolbar = forwardRef<{ triggerLoadDialog: () => void }, Props>(func
             onClick={onUndo}
             disabled={!canUndo}
             aria-keyshortcuts="ctrl+z"
-            title="Undo last edit (Ctrl/Cmd+Z)"
+            title={`${undoLabel ? `Undo ${undoLabel}` : 'Undo last edit'} (Ctrl/Cmd+Z)`}
           >
             ↩ Undo
           </button>
@@ -207,7 +209,7 @@ export const Toolbar = forwardRef<{ triggerLoadDialog: () => void }, Props>(func
             onClick={onRedo}
             disabled={!canRedo}
             aria-keyshortcuts="ctrl+shift+z"
-            title="Redo last edit (Ctrl/Cmd+Shift+Z)"
+            title={`${redoLabel ? `Redo ${redoLabel}` : 'Redo last edit'} (Ctrl/Cmd+Shift+Z)`}
           >
             ↪ Redo
           </button>

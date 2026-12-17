@@ -37,6 +37,7 @@ import {
   selectMediaSource,
 } from './remoteLoadProgress';
 import { deserializeTextOverlays, usesPixelLayoutForProject } from './applyTextOverlays';
+import { migrateProject } from './migrations';
 import type { AppliedProjectData, ApplyProjectDataOptions } from './types';
 import { normalizeClipAutomation } from '../timeline/clipAutomation';
 import { normalizeClipAudioEffects } from '../audio/audioEffects';
@@ -278,15 +279,17 @@ export function restoreProjectTimecode(project: Pick<Project, 'timecodeStart' | 
 }
 
 export async function applyProjectData(
-  project: Project,
+  saved: Project,
   clips: Clip[],
   options: ApplyProjectDataOptions = {},
 ): Promise<AppliedProjectData> {
-  if (!project || !Array.isArray(project.clips)) {
+  if (!saved || !Array.isArray(saved.clips)) {
     throw new Error('Project file is invalid.');
   }
 
-  const usesPixelLayout = usesPixelLayoutForProject(project.schemaVersion);
+  // Bring an older file up to the current schema before coercing anything.
+  const { project, sourceVersion } = migrateProject(saved);
+  const usesPixelLayout = usesPixelLayoutForProject(sourceVersion);
   const savedSequences = readSavedSequences(project.sequences);
   const layoutReference = parseLayoutReferenceResolution(
     project.layoutReferenceResolution,

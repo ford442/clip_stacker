@@ -30,6 +30,7 @@ describe('lazy panels', () => {
       'CaptionsPanel',
       'ExportStemsDialog',
       'GraphEditor',
+      'HistoryPanel',
       'InspectorClipRestorationSection',
       'InspectorExportTab',
       'IntercutModal',

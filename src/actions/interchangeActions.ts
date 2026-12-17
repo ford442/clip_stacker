@@ -12,7 +12,7 @@
  * - `exportStemsFromEditor(options)` — BWF stems + timeline + manifest, zipped.
  */
 
-import type { Clip, Project, SerializedClip } from '../types';
+import type { Clip, ExportSettings, Project, SerializedClip } from '../types';
 import { editorStore } from '../store/editorStore';
 import { settingsStore } from '../store/settingsStore';
 import { renderJobStore } from '../store/renderJobStore';
@@ -192,7 +192,11 @@ async function resolveImportMedia(
 }
 
 /** Load a saved project (an imported timeline's) into the stores, replacing the open one. */
-async function loadProjectIntoEditor(project: Project, resolveMedia: (saved: SerializedClip) => File | null): Promise<ReturnType<typeof applyProjectData>> {
+async function loadProjectIntoEditor(
+  project: Project,
+  resolveMedia: (saved: SerializedClip) => File | null,
+  exportSettings?: ExportSettings,
+): Promise<ReturnType<typeof applyProjectData>> {
   const applied = await applyProjectData(project, [], { missingMedia: 'offline', resolveMedia });
   editorStore.getState().resetHistory({
     clips: applied.clips,
@@ -207,11 +211,11 @@ async function loadProjectIntoEditor(project: Project, resolveMedia: (saved: Ser
     selectedClipId: null,
     masterAudio: applied.masterAudio,
     ...(applied.masterBus ? { masterBus: applied.masterBus } : {}),
+    finishing: applied.finishing,
+    colorManagement: applied.colorManagement,
+    timecode: applied.timecode,
+    ...(exportSettings ? { exportSettings } : {}),
   });
-  const settings = settingsStore.getState();
-  settings.setFinishing(applied.finishing);
-  settings.setColorManagement(applied.colorManagement);
-  settings.setTimecode(applied.timecode);
   return applied;
 }
 
@@ -240,11 +244,13 @@ export async function importTimelineIntoEditor(request: ImportTimelineRequest): 
       };
     }),
   };
-  const applied = await loadProjectIntoEditor(project, (saved) => files.get(saved.id) ?? null);
   const settings = settingsStore.getState();
-  if (parsed.name && parsed.name !== 'Clip Stacker') {
-    settings.setExportSettings({ ...settings.exportSettings, filename: parsed.name.replace(/[\\/:*?"<>|]+/g, '-') });
-  }
+  const named = parsed.name && parsed.name !== 'Clip Stacker';
+  const applied = await loadProjectIntoEditor(
+    project,
+    (saved) => files.get(saved.id) ?? null,
+    named ? { ...settings.exportSettings, filename: parsed.name.replace(/[\\/:*?"<>|]+/g, '-') } : undefined,
+  );
   const fileNames = new Map(project.clips.map((clip) => [clip.id, clip.fileName]));
   const report: ImportReport = {
     format: parsed.format,
@@ -354,7 +360,7 @@ export async function relinkOfflineClips(input: { files?: File[]; assignments?: 
         : clip;
     });
   const clips = relinkAll(editor.clips);
-  editor.commitEdit({ tracks: editor.tracks, clips, transitions: editor.transitions });
+  editor.commitEdit({ tracks: editor.tracks, clips, transitions: editor.transitions }, 'Relink media');
   // Nested sequences (not open) hold their own clips: relink them in place too.
   if (editor.sequences.length > 0) {
     editorStore.setState((s) => ({ sequences: s.sequences.map((seq) => ({ ...seq, clips: relinkAll(seq.clips) })) }));

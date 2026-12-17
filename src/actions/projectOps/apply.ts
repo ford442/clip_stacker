@@ -67,7 +67,7 @@ import type { FinishingSettings } from '../../finishing/finishing';
 import { isTimecodeRateId, normalizeTimecode, timecodeRate } from '../../interchange/timecode';
 import { createCaptionId } from '../../captions/subtitles';
 import { clipFromMedia, loadOpMedia, type LoadedMedia } from './media';
-import { SET_CLIP_FIELDS, type ProjectOp } from './spec';
+import { SET_CLIP_FIELDS, describeOps, type ProjectOp } from './spec';
 import { validateProjectOps } from './schema';
 
 interface Draft extends EditState {
@@ -447,10 +447,12 @@ export async function applyProjectOps(input: unknown, options: { mediaRoot?: str
       masterAudioMarkers: draft.markers,
       masterBus: draft.masterBus,
     },
-    draft.finishing ?? undefined,
+    {
+      ...(draft.finishing ? { finishing: draft.finishing } : {}),
+      ...(draft.exportSettings ? { exportSettings: draft.exportSettings } : {}),
+      ...(draft.timecode ? { timecode: draft.timecode } : {}),
+      label: describeOps(ops),
+    },
   );
-  const settings = settingsStore.getState();
-  if (draft.exportSettings) settings.setExportSettings(draft.exportSettings);
-  if (draft.timecode) settings.setTimecode(draft.timecode);
   return { ok: true, errors: [], results };
 }

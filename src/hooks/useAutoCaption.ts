@@ -168,7 +168,7 @@ export function useAutoCaption(): UseAutoCaptionResult {
 function applyCues(cues: CaptionEntry[], merge: boolean): void {
   if (cues.length === 0) return;
   const { pushHistory, setCaptions, captions } = editorStore.getState();
-  pushHistory();
+  pushHistory(merge ? 'Merge auto captions' : 'Auto caption');
   setCaptions(merge ? mergeCaptions(captions, cues) : cues);
   uiActions.setSelectedCaptionId(null);
 }

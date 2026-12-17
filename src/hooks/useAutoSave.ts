@@ -179,9 +179,6 @@ export function useAutoSave({
         colorManagement: restoredColor,
         timecode: restoredTimecode,
       };
-      settingsStore.getState().setColorManagement(restored.colorManagement);
-      settingsStore.getState().setTimecode(restored.timecode);
-      settingsStore.getState().setFinishing(restored.finishing);
       resetHistory({
         clips: restored.clips,
         tracks: restored.tracks,
@@ -195,12 +192,12 @@ export function useAutoSave({
         selectedClipId: selectedId,
         masterAudio: restored.masterAudio,
         ...(restored.masterBus !== undefined && { masterBus: restored.masterBus }),
+        finishing: restored.finishing,
+        colorManagement: restored.colorManagement,
+        timecode: restored.timecode,
+        ...(session.exportSettings ? { exportSettings: session.exportSettings } : {}),
       });
-      const { setExportSettings } = settingsStore.getState();
       const { setStatus } = renderJobStore.getState();
-      if (session.exportSettings) {
-        setExportSettings(session.exportSettings);
-      }
 
       let message = `Recovered autosave (${restoredClips.length} clip${restoredClips.length === 1 ? '' : 's'}).`;
       if (skippedClipCount > 0) {

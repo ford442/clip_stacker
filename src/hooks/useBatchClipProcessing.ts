@@ -87,7 +87,7 @@ export function useBatchClipProcessing({
             return [result.clipId, { ...result, objectUrl }] as const;
           }),
         );
-        pushHistory();
+        pushHistory(`Process ${results.length} clip${results.length === 1 ? "" : "s"}`);
         setClips((previous) =>
           previous.map((clip) => {
             const result = outputs.get(clip.id);

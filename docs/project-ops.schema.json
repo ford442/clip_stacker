@@ -829,7 +829,7 @@
       ]
     },
     "setExportSettings": {
-      "description": "Change export settings (`outputResolution`, `filename`, `videoCodec`, `crf`, …). Not an undo step.",
+      "description": "Change export settings (`outputResolution`, `filename`, `videoCodec`, `crf`, …).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -847,7 +847,7 @@
       ]
     },
     "setTimecode": {
-      "description": "Set the timecode of the first frame and the interchange / BWF rate. Not an undo step.",
+      "description": "Set the timecode of the first frame and the interchange / BWF rate.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

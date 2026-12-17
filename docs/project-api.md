@@ -57,7 +57,9 @@ overwrite / insert, `trim` re-lays the main lane through the same segment
 maths, `split` is the Split action without beat snapping, `setFinishing` is
 the finishing preset path. So a **locked lane refuses** a script the way it
 refuses a drag — as `refused: { index, op, message }`, with nothing changed.
-`setExportSettings` and `setTimecode` are settings, not undo steps.
+`setExportSettings` and `setTimecode` are part of the same undo step: export
+settings, colour and timecode are undoable like the timeline (`docs/undo-history.md`).
+Each `apply` batch is labelled from its ops ("Split clip ×3").
 
 `setKeyframes` addresses any automatable parameter by its registry id
 (`param`: `clip.opacity`, `text.x`, `bus.eq.0.gainDb`, `bus.duck.depthDb`,

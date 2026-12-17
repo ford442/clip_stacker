@@ -27,19 +27,14 @@ import {
   setTrackMuted as setTrackMutedInList,
   visibleTextOverlays,
 } from '../timeline/trackModel';
-import {
-  cloneSnapshot,
-  mergeClipUrls,
-  revokeOrphanedUrls,
-  syncClipGroups,
-  trimHistoryStack,
-  type EditSnapshot,
-} from '../timeline/editHistory';
-import { cloneTracks } from '../timeline/trackModel';
+import { syncClipGroups, type EditSnapshot } from '../timeline/editHistory';
 import type { EditState } from '../timeline/editModes';
 import { normalizeCaptions } from '../captions/subtitles';
 import { planAddClip } from '../timeline/planAddClip';
 import type { FinishingSettings } from '../finishing/finishing';
+import type { ColorManagementSettings } from '../finishing/colorManagement';
+import type { HistoryRow } from '../history/patchHistory';
+import type { ProjectDoc } from '../history/projectDoc';
 import {
   normalizeMasterBus,
   type BusEffect,
@@ -49,13 +44,11 @@ import {
 import { settingsStore } from './settingsStore';
 import { selectTimelineClips } from './selectors';
 import { registerExportStateSource } from '../export/exportSources';
-import { sanitizeSequenceClip } from '../timeline/sequenceResolve';
-import {
-  allSequenceClips,
-  committedSequences,
-  type SequenceEditorState,
-} from '../timeline/sequenceModel';
+import { isSequenceClip, sanitizeSequenceClip } from '../timeline/sequenceResolve';
+import { committedSequences, type SequenceEditorState } from '../timeline/sequenceModel';
 import { createEditorSequenceActions, type EditorSequenceActions } from './editorSequences';
+import { createEditorHistory, type EditorHistoryBinding, type HistoryBoundState } from './editorHistory';
+import type { ExportSettings, ProjectTimecode } from '../types';
 
 /**
  * Durable editing state (#144).
@@ -69,9 +62,6 @@ import { createEditorSequenceActions, type EditorSequenceActions } from './edito
  * `useEditHistory` is a thin binding over this store and keeps its previous
  * public API, so existing `App.tsx` call sites are unchanged.
  */
-
-/** Default coalescing window for rapid edits (inspector sliders, text fields). */
-export const DEFAULT_DEBOUNCE_MS = 400;
 
 /** Matches React's `SetStateAction<T>` so functional updaters keep working. */
 export type StateUpdater<T> = T | ((prev: T) => T);
@@ -93,12 +83,18 @@ function sanitizeClips(clips: Clip[]): Clip[] {
   return changed ? next : clips;
 }
 
+/** A loaded clip always has a URL to play (sequence clips have no media). */
+function ensureObjectUrl(clip: Clip): Clip {
+  if (clip.objectUrl || isSequenceClip(clip)) return clip;
+  return { ...clip, objectUrl: URL.createObjectURL(clip.file) };
+}
+
 /**
  * The editor edits one sequence at a time through `clips` / `tracks` /
  * `clipGroups` / `transitions` / `textOverlays` — the main timeline, or the
  * nested sequence open in `sequencePath` (see `timeline/sequenceModel.ts`).
  */
-export interface EditorState extends EditorSequenceActions {
+export interface EditorState extends EditorSequenceActions, HistoryBoundState {
   clips: Clip[];
   tracks: Track[];
   clipGroups: ClipGroup[];
@@ -113,10 +109,6 @@ export interface EditorState extends EditorSequenceActions {
   masterAudio: MasterAudio | null;
   /** Master bus FX and export loudness target (`audio/audioBus.ts`); undefined = none. */
   masterBus: MasterBusSettings | undefined;
-  /** Undo/redo depths, published so `canUndo`/`canRedo` re-render on change. */
-  undoDepth: number;
-  redoDepth: number;
-
   setClips: (action: StateUpdater<Clip[]>) => void;
   setTracks: (action: StateUpdater<Track[]>) => void;
 
@@ -151,7 +143,7 @@ export interface EditorState extends EditorSequenceActions {
    * single undo restores all three. Clips the edit dropped leave their A/B
    * groups and the selection.
    */
-  commitEdit: (next: EditState) => void;
+  commitEdit: (next: EditState, label?: string) => void;
   /**
    * Add an imported clip to the pool and place it (`planAddClip`: next free
    * slot on the right lane, A/B grouping by file name). Does not push history —
@@ -167,28 +159,57 @@ export interface EditorState extends EditorSequenceActions {
   setSelectedClipId: (action: StateUpdater<string | null>) => void;
   setMasterAudio: (action: StateUpdater<MasterAudio | null>) => void;
 
-  /** Push the current state onto the undo stack (call before a discrete edit). */
-  pushHistory: () => void;
   /**
-   * Coalesce rapid edits into a single undo step.
-   * @param group Stable key for the editing session (e.g. `inspector:${clipId}`).
+   * Open an undo step before a discrete edit (see `history/patchHistory.ts`:
+   * the step stays open until the next history boundary, so awaited work
+   * after it lands in it). `label` names it in the History panel and the
+   * Undo tooltip; without one the step is described from what it changed.
    */
-  pushHistoryDebounced: (group: string, debounceMs?: number) => void;
+  pushHistory: (label?: string) => void;
+  /**
+   * Like `pushHistory`, but a second call with the same `group` joins the
+   * step the first one opened (an inspector field edited key by key). A
+   * pointer drag or held key is one step anyway (gestures).
+   */
+  pushHistoryDebounced: (group: string, label?: string) => void;
+  /**
+   * One labelled undo step: `recipe` edits an Immer draft of the whole
+   * project (`ProjectDoc`: timeline fields, finishing, export settings,
+   * colour management, timecode). Store actions called inside it — and
+   * nested `transact` calls — join the same step. `coalesce` keeps the step
+   * open for later calls with the same key.
+   */
+  transact: (label: string, recipe: (draft: ProjectDoc) => void, options?: { coalesce?: string }) => void;
+  /** A pointer drag / held key / focused field: everything recorded inside is one step. */
+  beginHistoryGesture: () => number;
+  endHistoryGesture: (token: number) => void;
   undo: () => void;
   redo: () => void;
+  /** Undo or redo until `position` steps are applied (History panel). */
+  jumpToHistory: (position: number) => void;
+  /** Every step, oldest first (History panel). */
+  historyRows: () => HistoryRow[];
   /** Replace editing state and clear undo/redo stacks (e.g. after project load). */
   resetHistory: (snapshot: EditSnapshot) => void;
-  /**
-   * Replace the whole finishing stack as one undo step (finishing presets).
-   * Ordinary finishing edits do not touch the edit history.
-   */
-  applyFinishing: (next: FinishingSettings) => void;
+  /** Replace the whole finishing stack as one undo step (finishing presets). */
+  applyFinishing: (next: FinishingSettings, label?: string) => void;
   /**
    * Replace any of the project's editable fields in one undo step — a
-   * scripted batch (`window.clipStacker.project.apply`) or an import. With
-   * `finishing`, that step also restores the grade on undo.
+   * scripted batch (`window.clipStacker.project.apply`) or an import —
+   * optionally with project settings in the same step.
    */
-  commitProjectEdit: (next: ProjectEditState, finishing?: FinishingSettings) => void;
+  commitProjectEdit: (next: ProjectEditState, options?: ProjectEditOptions) => void;
+}
+
+/** Settings a `commitProjectEdit` step changes with the timeline fields. */
+export interface ProjectEditOptions {
+  finishing?: FinishingSettings;
+  exportSettings?: ExportSettings;
+  colorManagement?: ColorManagementSettings;
+  timecode?: ProjectTimecode;
+  label?: string;
+  /** Join an open step with this key (a drag of automation keys). */
+  coalesce?: string;
 }
 
 /** The fields `commitProjectEdit` can replace together. */
@@ -208,95 +229,10 @@ export type ProjectEditState = Partial<
   >
 >;
 
-/**
- * Transient bookkeeping kept outside the reactive state so mutating it never
- * triggers a render. Snapshot stacks hold structural clones; the maps drive
- * debounce coalescing.
- */
-const undoStack: EditSnapshot[] = [];
-const redoStack: EditSnapshot[] = [];
-const debounceSessions = new Map<string, boolean>();
-const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-let isRestoring = false;
 
 export const editorStore = createStore<EditorState>()((set, get) => {
-  const snapshotOf = (includeFinishing = false): EditSnapshot => {
-    const state = get();
-    return {
-      ...(includeFinishing ? { finishing: settingsStore.getState().finishing } : {}),
-      clips: state.clips,
-      tracks: state.tracks,
-      clipGroups: state.clipGroups,
-      transitions: state.transitions,
-      textOverlays: state.textOverlays,
-      captions: state.captions,
-      captionStyle: state.captionStyle,
-      masterAudioMarkers: state.masterAudioMarkers,
-      selectedClipId: state.selectedClipId,
-      masterAudio: state.masterAudio,
-      ...(state.masterBus ? { masterBus: state.masterBus } : {}),
-      ...(state.sequences.length > 0 || state.sequencePath.length > 0
-        ? { sequences: state.sequences, sequencePath: state.sequencePath, rootStash: state.rootStash }
-        : {}),
-    };
-  };
-
-  const publishDepths = () =>
-    set({ undoDepth: undoStack.length, redoDepth: redoStack.length });
-
-  /** Restore a snapshot, reusing live object URLs and revoking orphaned ones. */
-  const applySnapshot = (snapshot: EditSnapshot) => {
-    isRestoring = true;
-    try {
-      // Every sequence's clips share the session's object URLs: merge and
-      // revoke against all of them, or nesting a clip would revoke its media.
-      const previousClips = allSequenceClips(get());
-      const mergeBody = <T extends { clips: Clip[]; clipGroups: ClipGroup[] }>(body: T): T => {
-        const clips = mergeClipUrls(body.clips, previousClips);
-        return { ...body, clips, clipGroups: syncClipGroups(body.clipGroups, clips) };
-      };
-      const sequences = (snapshot.sequences ?? []).map(mergeBody);
-      const rootStash = snapshot.rootStash ? mergeBody(snapshot.rootStash) : null;
-      const mergedClips = mergeClipUrls(snapshot.clips, previousClips);
-      revokeOrphanedUrls(previousClips, [
-        ...mergedClips,
-        ...(rootStash?.clips ?? []),
-        ...sequences.flatMap((seq) => seq.clips),
-      ]);
-      const sequencePath = rootStash ? (snapshot.sequencePath ?? []) : [];
-      set({
-        sequences,
-        sequencePath,
-        rootStash: sequencePath.length > 0 ? rootStash : null,
-        clips: mergedClips,
-        tracks: cloneTracks(snapshot.tracks),
-        clipGroups: syncClipGroups(snapshot.clipGroups, mergedClips),
-        transitions: snapshot.transitions.map((transition) => ({ ...transition })),
-        textOverlays: snapshot.textOverlays.map((overlay) => ({ ...overlay })),
-        captions: (snapshot.captions ?? []).map((caption) => ({ ...caption })),
-        captionStyle: { ...(snapshot.captionStyle ?? {}) },
-        masterAudioMarkers: snapshot.masterAudioMarkers ? snapshot.masterAudioMarkers.map(m => ({...m})) : [],
-        selectedClipId: snapshot.selectedClipId,
-        masterAudio: snapshot.masterAudio
-          ? { ...snapshot.masterAudio, objectUrl: snapshot.masterAudio.objectUrl }
-          : null,
-        masterBus: snapshot.masterBus ? structuredClone(snapshot.masterBus) : undefined,
-      });
-      if (snapshot.finishing) {
-        settingsStore.getState().setFinishing(structuredClone(snapshot.finishing));
-      }
-    } finally {
-      isRestoring = false;
-    }
-  };
-
-  const pushHistory = () => {
-    if (isRestoring) return;
-    undoStack.push(cloneSnapshot(snapshotOf()));
-    trimHistoryStack(undoStack);
-    redoStack.length = 0;
-    publishDepths();
-  };
+  const history = () => historyBinding.history();
+  const pushHistory = (label?: string) => history().checkpoint(label);
 
   return {
     sequences: [],
@@ -316,63 +252,66 @@ export const editorStore = createStore<EditorState>()((set, get) => {
     masterBus: undefined,
     undoDepth: 0,
     redoDepth: 0,
+    undoLabel: null,
+    redoLabel: null,
+    historyVersion: 0,
+    historyBytes: 0,
 
     setClips: (action) => set((s) => ({ clips: sanitizeClips(resolveUpdater(action, s.clips)) })),
     setTracks: (action) => set((s) => ({ tracks: resolveUpdater(action, s.tracks) })),
 
     addTrack: (kind) => {
-      pushHistory();
+      pushHistory(`Add ${kind} lane`);
       set((s) => ({ tracks: addTrackToList(s.tracks, kind) }));
     },
     removeTrack: (trackId) => {
       const next = removeTrackFromList(get().tracks, trackId);
       if (next === get().tracks) return;
-      pushHistory();
+      pushHistory('Remove lane');
       set({ tracks: next });
     },
     toggleTrackMuted: (trackId) => {
       const current = get().tracks.find((t) => t.id === trackId);
       if (!current) return;
-      pushHistory();
+      pushHistory(`${current.muted ? 'Unmute' : 'Mute'} ${current.label ?? 'lane'}`);
       set((s) => ({ tracks: setTrackMutedInList(s.tracks, trackId, !current.muted) }));
     },
     toggleTrackLocked: (trackId) => {
       const current = get().tracks.find((t) => t.id === trackId);
       if (!current) return;
-      pushHistory();
+      pushHistory(`${current.locked ? 'Unlock' : 'Lock'} ${current.label ?? 'lane'}`);
       set((s) => ({ tracks: setTrackLockedInList(s.tracks, trackId, !current.locked) }));
     },
     setTrackHeight: (trackId, height) => {
       set((s) => ({ tracks: setTrackHeightInList(s.tracks, trackId, height) }));
     },
     renameTrack: (trackId, label) => {
-      pushHistory();
+      pushHistory(`Rename lane to ${label}`);
       set((s) => ({ tracks: renameTrackInList(s.tracks, trackId, label) }));
     },
     setTrackAudioFx: (trackId, fx, coalesce) => {
       const next = setTrackAudioFxInList(get().tracks, trackId, fx);
       if (next === get().tracks) return;
-      if (coalesce) get().pushHistoryDebounced(coalesce);
-      else pushHistory();
+      if (coalesce) get().pushHistoryDebounced(coalesce, 'Edit lane FX');
+      else pushHistory('Edit lane FX');
       set({ tracks: next });
     },
     setTrackDuck: (trackId, duck, coalesce) => {
       const next = setTrackDuckInList(get().tracks, trackId, duck);
       if (next === get().tracks) return;
-      if (coalesce) get().pushHistoryDebounced(coalesce);
-      else pushHistory();
+      if (coalesce) get().pushHistoryDebounced(coalesce, 'Edit ducking');
+      else pushHistory('Edit ducking');
       set({ tracks: next });
     },
     setMasterBus: (raw, coalesce) => {
       const next = normalizeMasterBus(raw);
       if (JSON.stringify(next ?? null) === JSON.stringify(get().masterBus ?? null)) return;
-      if (coalesce) get().pushHistoryDebounced(coalesce);
-      else pushHistory();
+      if (coalesce) get().pushHistoryDebounced(coalesce, 'Edit master bus');
+      else pushHistory('Edit master bus');
       set({ masterBus: next });
     },
-    commitEdit: (next) => {
-      pushHistory();
-      set((s) => {
+    commitEdit: (next, label) => {
+      history().transact(label ?? 'Edit timeline', () => set((s) => {
         const ids = new Set(next.clips.map((c) => c.id));
         return {
           tracks: next.tracks,
@@ -390,7 +329,7 @@ export const editorStore = createStore<EditorState>()((set, get) => {
           selectedClipId:
             s.selectedClipId && !ids.has(s.selectedClipId) ? null : s.selectedClipId,
         };
-      });
+      }));
     },
     addClip: (clip) => {
       set((s) => {
@@ -421,100 +360,87 @@ export const editorStore = createStore<EditorState>()((set, get) => {
 
     pushHistory,
 
-    pushHistoryDebounced: (group, debounceMs = DEFAULT_DEBOUNCE_MS) => {
-      if (isRestoring) return;
-
-      if (!debounceSessions.get(group)) {
-        pushHistory();
-        debounceSessions.set(group, true);
-      }
-
-      const existingTimer = debounceTimers.get(group);
-      if (existingTimer) clearTimeout(existingTimer);
-
-      debounceTimers.set(
-        group,
-        setTimeout(() => {
-          debounceSessions.set(group, false);
-          debounceTimers.delete(group);
-        }, debounceMs),
-      );
+    pushHistoryDebounced: (group, label) => history().checkpoint(label, group),
+    transact: (label, recipe, options) => {
+      history().transact(label, () => historyBinding.produce(recipe), options);
     },
-
+    beginHistoryGesture: () => history().beginGesture(),
+    endHistoryGesture: (token) => history().endGesture(token),
     undo: () => {
-      if (undoStack.length === 0) return;
-      const target = undoStack.pop()!;
-      // The redo entry carries finishing only when the undone step did.
-      redoStack.push(cloneSnapshot(snapshotOf(target.finishing !== undefined)));
-      trimHistoryStack(redoStack);
-      applySnapshot(target);
-      publishDepths();
+      history().undo();
     },
-
     redo: () => {
-      if (redoStack.length === 0) return;
-      const target = redoStack.pop()!;
-      undoStack.push(cloneSnapshot(snapshotOf(target.finishing !== undefined)));
-      trimHistoryStack(undoStack);
-      applySnapshot(target);
-      publishDepths();
+      history().redo();
+    },
+    jumpToHistory: (position) => {
+      history().jumpTo(position);
+    },
+    historyRows: () => history().rows(),
+
+    applyFinishing: (next, label = 'Apply finishing preset') => {
+      history().transact(label, () => settingsStore.getState().setFinishing(next));
     },
 
-    applyFinishing: (next) => {
-      if (!isRestoring) {
-        undoStack.push(cloneSnapshot(snapshotOf(true)));
-        trimHistoryStack(undoStack);
-        redoStack.length = 0;
-        publishDepths();
-      }
-      settingsStore.getState().setFinishing(next);
-    },
-
-    commitProjectEdit: (next, finishing) => {
-      if (!isRestoring) {
-        undoStack.push(cloneSnapshot(snapshotOf(finishing !== undefined)));
-        trimHistoryStack(undoStack);
-        redoStack.length = 0;
-        publishDepths();
-      }
-      set((s) => {
-        const clips = next.clips ? sanitizeClips(next.clips) : s.clips;
-        const ids = new Set(clips.map((clip) => clip.id));
-        const selected = next.selectedClipId !== undefined ? next.selectedClipId : s.selectedClipId;
-        return {
-          ...next,
-          clips,
-          clipGroups: syncClipGroups(next.clipGroups ?? s.clipGroups, clips),
-          ...(next.captions ? { captions: normalizeCaptions(next.captions) } : {}),
-          ...(next.masterBus !== undefined || 'masterBus' in next ? { masterBus: normalizeMasterBus(next.masterBus) } : {}),
-          selectedClipId: selected && ids.has(selected) ? selected : null,
-        };
-      });
-      if (finishing) settingsStore.getState().setFinishing(finishing);
+    commitProjectEdit: (next, options = {}) => {
+      const { finishing, exportSettings, colorManagement, timecode, label = 'Edit project', coalesce } = options;
+      history().transact(
+        label,
+        () => {
+          set((s) => {
+            const clips = next.clips ? sanitizeClips(next.clips) : s.clips;
+            const ids = new Set(clips.map((clip) => clip.id));
+            const selected = next.selectedClipId !== undefined ? next.selectedClipId : s.selectedClipId;
+            return {
+              ...next,
+              clips,
+              clipGroups: syncClipGroups(next.clipGroups ?? s.clipGroups, clips),
+              ...(next.captions ? { captions: normalizeCaptions(next.captions) } : {}),
+              ...(next.masterBus !== undefined || 'masterBus' in next ? { masterBus: normalizeMasterBus(next.masterBus) } : {}),
+              selectedClipId: selected && ids.has(selected) ? selected : null,
+            };
+          });
+          const settings = settingsStore.getState();
+          if (finishing) settings.setFinishing(finishing);
+          if (exportSettings) settings.setExportSettings(exportSettings);
+          if (colorManagement) settings.setColorManagement(colorManagement);
+          if (timecode) settings.setTimecode(timecode);
+        },
+        coalesce !== undefined ? { coalesce } : {},
+      );
     },
 
     resetHistory: (snapshot) => {
-      // Master-audio blob URLs are owned by the editing session, not by any
-      // clip, so `revokeOrphanedUrls` never sees them. Once the stacks are
-      // cleared nothing can bring the outgoing ones back — revoke them.
-      const outgoingMasterUrls = new Set(
-        [get().masterAudio, ...undoStack.map((s) => s.masterAudio), ...redoStack.map((s) => s.masterAudio)]
-          .map((audio) => audio?.objectUrl)
-          .filter((url): url is string => Boolean(url)),
-      );
-      outgoingMasterUrls.delete(snapshot.masterAudio?.objectUrl ?? '');
-      for (const url of outgoingMasterUrls) URL.revokeObjectURL(url);
-
-      undoStack.length = 0;
-      redoStack.length = 0;
-      debounceSessions.clear();
-      for (const timer of debounceTimers.values()) clearTimeout(timer);
-      debounceTimers.clear();
-      applySnapshot(snapshot);
-      publishDepths();
+      historyBinding.reset(() => {
+        const clips = snapshot.clips.map(ensureObjectUrl);
+        const rootStash = snapshot.rootStash && (snapshot.sequencePath?.length ?? 0) > 0 ? snapshot.rootStash : null;
+        set({
+          sequences: snapshot.sequences ?? [],
+          sequencePath: rootStash ? (snapshot.sequencePath ?? []) : [],
+          rootStash,
+          clips,
+          tracks: snapshot.tracks,
+          clipGroups: syncClipGroups(snapshot.clipGroups, clips),
+          transitions: snapshot.transitions,
+          textOverlays: snapshot.textOverlays,
+          captions: snapshot.captions ?? [],
+          captionStyle: snapshot.captionStyle ?? {},
+          masterAudioMarkers: snapshot.masterAudioMarkers ?? [],
+          selectedClipId: snapshot.selectedClipId,
+          masterAudio: snapshot.masterAudio,
+          masterBus: snapshot.masterBus,
+        });
+        const settings = settingsStore.getState();
+        if (snapshot.finishing) settings.setFinishing(snapshot.finishing);
+        if (snapshot.exportSettings) settings.setExportSettings(snapshot.exportSettings);
+        if (snapshot.colorManagement) settings.setColorManagement(snapshot.colorManagement);
+        if (snapshot.timecode) settings.setTimecode(snapshot.timecode);
+      });
     },
   };
 });
+
+/** Every history action goes through it (the store's actions read it lazily). */
+const historyBinding: EditorHistoryBinding = createEditorHistory(editorStore);
 
 // --- Granular selector hooks -------------------------------------------------
 // Components subscribe to only the slice they render, so unrelated edits do not
@@ -558,6 +484,11 @@ export const useEditorTimelineClips = () =>
 /** Undo/redo availability — re-renders only when a stack transitions empty/non-empty. */
 export const useCanUndo = () => useStore(editorStore, (s) => s.undoDepth > 0);
 export const useCanRedo = () => useStore(editorStore, (s) => s.redoDepth > 0);
+/** What Undo / Redo would do ("Ripple delete"), or null. */
+export const useUndoLabel = () => useStore(editorStore, (s) => s.undoLabel);
+export const useRedoLabel = () => useStore(editorStore, (s) => s.redoLabel);
+/** Changes whenever the step list does (the History panel re-reads `historyRows()`). */
+export const useHistoryVersion = () => useStore(editorStore, (s) => s.historyVersion);
 
 /** Total timeline duration, accounting for transition overlaps. */
 export const useEditorTotalDuration = () =>
@@ -627,8 +558,13 @@ export const editorActions: Pick<
   | 'setMasterAudio'
   | 'pushHistory'
   | 'pushHistoryDebounced'
+  | 'transact'
+  | 'beginHistoryGesture'
+  | 'endHistoryGesture'
   | 'undo'
   | 'redo'
+  | 'jumpToHistory'
+  | 'historyRows'
   | 'resetHistory'
   | 'applyFinishing'
   | 'commitProjectEdit'
@@ -644,12 +580,6 @@ export const editorActions: Pick<
 
 /** Test-only reset so specs start from a clean store and empty history. */
 export function __resetEditorStoreForTests(): void {
-  undoStack.length = 0;
-  redoStack.length = 0;
-  debounceSessions.clear();
-  for (const timer of debounceTimers.values()) clearTimeout(timer);
-  debounceTimers.clear();
-  isRestoring = false;
   editorStore.setState({
     sequences: [],
     sequencePath: [],
@@ -665,7 +595,6 @@ export function __resetEditorStoreForTests(): void {
     selectedClipId: null,
     masterAudio: null,
     masterBus: undefined,
-    undoDepth: 0,
-    redoDepth: 0,
   });
+  historyBinding.recreate();
 }

@@ -234,14 +234,51 @@ export const PROJECT_OPS: Readonly<Record<string, OpSpec>> = {
     },
   },
   setExportSettings: {
-    description: 'Change export settings (`outputResolution`, `filename`, `videoCodec`, `crf`, …). Not an undo step.',
+    description: 'Change export settings (`outputResolution`, `filename`, `videoCodec`, `crf`, …).',
     fields: { settings: obj('`ExportSettings` fields.', true) },
   },
   setTimecode: {
-    description: 'Set the timecode of the first frame and the interchange / BWF rate. Not an undo step.',
+    description: 'Set the timecode of the first frame and the interchange / BWF rate.',
     fields: { start: str('`HH:MM:SS:FF` (`;` before the frames for drop frame).'), rate: choice(TIMECODE_RATE_IDS, 'Rate.') },
   },
 };
+
+/** The History panel's name for each op kind. */
+const OP_LABELS: Readonly<Record<string, string>> = {
+  addClip: 'Add clip',
+  placeClip: 'Place clip',
+  move: 'Move clip',
+  trim: 'Trim clip',
+  split: 'Split clip',
+  duplicate: 'Duplicate clip',
+  removeClip: 'Remove clip',
+  setClip: 'Edit clip',
+  setTransition: 'Edit transition',
+  setKeyframes: 'Edit keyframes',
+  addTrack: 'Add lane',
+  setTrack: 'Edit lane',
+  setTrackAudioFx: 'Edit lane FX',
+  setDuck: 'Edit ducking',
+  setMasterBus: 'Edit master bus',
+  setFinishing: 'Set finishing',
+  addMarker: 'Add marker',
+  setCaptions: 'Edit captions',
+  setTextOverlay: 'Edit title',
+  setExportSettings: 'Change export settings',
+  setTimecode: 'Change timecode',
+};
+
+/**
+ * One undo step's label for a batch: the op's label, with a count when the
+ * batch repeats it ("Split clip ×3") or the number of other ops after it.
+ */
+export function describeOps(ops: readonly { op: string }[]): string {
+  if (ops.length === 0) return 'Apply ops';
+  const first = OP_LABELS[ops[0]!.op] ?? ops[0]!.op;
+  if (ops.length === 1) return first;
+  if (ops.every((op) => op.op === ops[0]!.op)) return `${first} ×${ops.length}`;
+  return `${first} (+${ops.length - 1} more)`;
+}
 
 /** A scripted edit: `{ op: <name>, …fields }` (see `PROJECT_OPS`). */
 export type ProjectOp = { op: string } & Record<string, unknown>;

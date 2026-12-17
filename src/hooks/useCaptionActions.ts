@@ -48,7 +48,7 @@ export function useCaptionActions({
    */
   const handleAddCaption = useCallback(
     (startSec: number): string => {
-      pushHistory();
+      pushHistory("Add caption");
       const start = Number.isFinite(startSec) ? Math.max(0, startSec) : 0;
       const caption: CaptionEntry = {
         id: createCaptionId(),
@@ -65,7 +65,7 @@ export function useCaptionActions({
 
   const handleUpdateCaption = useCallback(
     (caption: CaptionEntry) => {
-      pushHistoryDebounced(`caption:${caption.id}`);
+      pushHistoryDebounced(`caption:${caption.id}`, "Edit caption");
       setCaptions((prev) =>
         prev.map((c) => (c.id === caption.id ? caption : c)),
       );
@@ -79,7 +79,7 @@ export function useCaptionActions({
    */
   const handleResizeCaption = useCallback(
     (id: string, edge: "start" | "end", timeSec: number) => {
-      pushHistoryDebounced(`caption-resize:${id}`);
+      pushHistoryDebounced(`caption-resize:${id}`, "Resize caption");
       setCaptions((prev) =>
         prev.map((caption) => {
           if (caption.id !== id) return caption;
@@ -103,7 +103,7 @@ export function useCaptionActions({
 
   const handleDeleteCaption = useCallback(
     (id: string) => {
-      pushHistory();
+      pushHistory("Delete caption");
       setCaptions((prev) => prev.filter((caption) => caption.id !== id));
       uiActions.setSelectedCaptionId((prev) => (prev === id ? null : prev));
     },
@@ -112,7 +112,7 @@ export function useCaptionActions({
 
   const handleCaptionStyleChange = useCallback(
     (style: Partial<TextOverlayStyle>) => {
-      pushHistoryDebounced("caption-style");
+      pushHistoryDebounced("caption-style", "Edit caption style");
       editorStore.getState().setCaptionStyle(style);
     },
     [pushHistoryDebounced],
@@ -135,7 +135,7 @@ export function useCaptionActions({
           );
           return;
         }
-        pushHistory();
+        pushHistory(`Import captions from ${file.name}`);
         setCaptions(imported);
         uiActions.setSelectedCaptionId(null);
         setStatus(
@@ -176,7 +176,7 @@ export function useCaptionActions({
   }, []);
 
   const handleClearCaptions = useCallback(() => {
-    pushHistory();
+    pushHistory("Clear captions");
     setCaptions([]);
     uiActions.setSelectedCaptionId(null);
   }, [pushHistory, setCaptions]);

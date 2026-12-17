@@ -97,7 +97,7 @@ export function BeatmatchPanel({ clip, playbackRate, onPlaybackRateChange }: Pro
   const detected = clip.bpmEstimate;
 
   const updateClip = (mutate: (next: Clip) => void) => {
-    editorActions.pushHistoryDebounced(`beatmatch:${clip.id}`);
+    editorActions.pushHistoryDebounced(`beatmatch:${clip.id}`, `Edit tempo of ${clip.title}`);
     editorActions.setClips((prev) =>
       prev.map((c) => {
         if (c.id !== clip.id) return c;
@@ -141,7 +141,7 @@ export function BeatmatchPanel({ clip, playbackRate, onPlaybackRateChange }: Pro
   };
 
   const handleReanalyze = () => {
-    editorActions.pushHistory();
+    editorActions.pushHistory(`Re-analyze beats of ${clip.title}`);
     editorActions.setClips((prev) =>
       prev.map((c) => {
         if (c.id !== clip.id) return c;
@@ -175,8 +175,8 @@ export function BeatmatchPanel({ clip, playbackRate, onPlaybackRateChange }: Pro
       setStatus(`Matched ${tempoLabel} — no beat available to align downbeats.`);
       return;
     }
-    // Snapshot before the move; the rate change pushes its own history entry.
-    editorActions.pushHistory();
+    // A step for the move; the rate change opens its own.
+    editorActions.pushHistory(`Align downbeat of ${clip.title}`);
     moveClipStart(clip.id, nextStart);
     onPlaybackRateChange(rate);
     setStatus(`Matched ${tempoLabel} and moved the clip start to ${nextStart.toFixed(2)}s.`);
@@ -189,7 +189,7 @@ export function BeatmatchPanel({ clip, playbackRate, onPlaybackRateChange }: Pro
       setStatus('No target beats to snap to — load master audio or analyze a clip.');
       return;
     }
-    editorActions.pushHistory();
+    editorActions.pushHistory(`Snap ${clip.title} to beat`);
     moveClipStart(clip.id, snapped);
     setStatus(`Snapped clip start to ${snapped.toFixed(2)}s (nearest ${target!.label} beat).`);
   };

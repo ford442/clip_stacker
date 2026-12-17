@@ -111,7 +111,7 @@ function AutoCutPanelImpl() {
 
     // One history entry for the whole rearrangement: undo restores the prior
     // tracks, clips and transitions together.
-    editorActions.pushHistory();
+    editorActions.pushHistory('Auto-cut to music');
     editorActions.setClips(result.clips);
     editorActions.setTracks(result.tracks);
     editorActions.setTransitions(result.transitions);

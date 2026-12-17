@@ -40,6 +40,7 @@ export default defineConfig({
         'src/export/**': { lines: 53, statements: 53, functions: 63, branches: 53 },
         'src/workers/**': { lines: 89, statements: 86, functions: 83, branches: 73 },
         'src/interchange/**': { lines: 88, statements: 84, functions: 82, branches: 69 },
+        'src/history/**': { lines: 90, statements: 88, functions: 90, branches: 80 },
       },
     },
   },

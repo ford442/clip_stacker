@@ -44,7 +44,6 @@ describe('actions/automationActions', () => {
   });
 
   it('folds a coalesced drag into the step its first edit opened', () => {
-    vi.useFakeTimers();
     const comp = createBusEffect('compressor');
     editorStore.getState().setTrackAudioFx(MAIN_VIDEO_TRACK_ID, [comp]);
     const depth = editorStore.getState().undoDepth;
@@ -53,8 +52,8 @@ describe('actions/automationActions', () => {
     for (let i = 0; i < 5; i++) setParamKeyframes('bus.compressor.ratio', target, [{ t: 0, value: 2 + i }], session);
     expect(editorStore.getState().undoDepth).toBe(depth + 1);
     expect(paramLaneKeyframes('bus.compressor.ratio', target)).toEqual([{ t: 0, value: 6 }]);
-    // After the window, the same key opens a new step.
-    vi.advanceTimersByTime(600);
+    // Once another step has started, the same key opens a new step.
+    editorStore.getState().pushHistory('Other');
     setParamKeyframes('bus.compressor.ratio', target, [{ t: 0, value: 9 }], session);
     expect(editorStore.getState().undoDepth).toBe(depth + 2);
     expect(automationSession('test')).not.toBe(session);

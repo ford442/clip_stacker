@@ -155,7 +155,7 @@ export function useInspectorActions({
   const handleInspectorChange = useCallback(
     (values: ClipValues) => {
       if (selectedClipId) {
-        pushHistoryDebounced(`inspector:${selectedClipId}`);
+        pushHistoryDebounced(`inspector:${selectedClipId}`, "Edit clip");
       }
       const layoutCanvas = parseCanvasSize(settingsStore.getState().exportSettings.outputResolution);
       // Stacking order is track order (#168 Phase B), so the layer field is a
@@ -216,7 +216,7 @@ export function useInspectorActions({
   const handleClipKeyframesChange = useCallback(
     (keyframes: ClipKeyframes | undefined) => {
       if (!selectedClipId) return;
-      pushHistoryDebounced(`keyframes:${selectedClipId}`);
+      pushHistoryDebounced(`keyframes:${selectedClipId}`, "Edit keyframes");
       setClips((prev) =>
         prev.map((clip) =>
           clip.id === selectedClipId ? { ...clip, keyframes } : clip,
@@ -229,7 +229,7 @@ export function useInspectorActions({
   const handleClipAutomationChange = useCallback(
     (automation: ClipAutomation | undefined) => {
       if (!selectedClipId) return;
-      pushHistoryDebounced(`automation:${selectedClipId}`);
+      pushHistoryDebounced(`automation:${selectedClipId}`, "Edit clip automation");
       const next = normalizeClipAutomation(automation);
       setClips((prev) =>
         prev.map((clip) => {
@@ -247,7 +247,7 @@ export function useInspectorActions({
 
   const handleClipAudioEffectsChange = useCallback(
     (clipId: string, effects: ClipAudioEffects | undefined) => {
-      pushHistoryDebounced(`audioEffects:${clipId}`);
+      pushHistoryDebounced(`audioEffects:${clipId}`, "Edit clip audio effects");
       const next = normalizeClipAudioEffects(effects);
       setClips((prev) =>
         prev.map((clip) => {
@@ -265,7 +265,7 @@ export function useInspectorActions({
 
   const handleApplyKenBurns = useCallback(() => {
     if (!selectedClipId) return;
-    pushHistory();
+    pushHistory("Apply Ken Burns");
     setClips((prev) =>
       prev.map((clip) => {
         if (clip.id !== selectedClipId) return clip;
@@ -281,7 +281,7 @@ export function useInspectorActions({
   const handleStabilizeChange = useCallback(
     (enabled: boolean) => {
       if (!selectedClipId) return;
-      pushHistory();
+      pushHistory(enabled ? "Stabilize clip" : "Stop stabilizing clip");
       setClips((prev) =>
         prev.map((clip) =>
           clip.id === selectedClipId ? setClipStabilize(clip, enabled) : clip,
@@ -301,7 +301,7 @@ export function useInspectorActions({
   const handleColorSpaceOverrideChange = useCallback(
     (override: SourceColorSpaceOverride | undefined) => {
       if (!selectedClipId) return;
-      pushHistory();
+      pushHistory("Interpret source colour");
       setClips((prev) =>
         prev.map((clip) => {
           if (clip.id !== selectedClipId) return clip;
@@ -318,7 +318,7 @@ export function useInspectorActions({
   const handleReverseChange = useCallback(
     (enabled: boolean) => {
       if (!selectedClipId) return;
-      pushHistory();
+      pushHistory(enabled ? "Reverse clip" : "Play clip forward");
       setClips((prev) =>
         prev.map((clip) => {
           if (clip.id !== selectedClipId) return clip;
@@ -350,7 +350,7 @@ export function useInspectorActions({
       // before any async work so we have a stable snapshot.
       const clipSnapshot = selectedClip;
 
-      pushHistory();
+      pushHistory(mode === "boomerang" ? "RIFE boomerang" : `RIFE ${multiplier}× interpolation`);
       setRifeProcessingClipId(clipSnapshot.id);
       setStatus("Preparing trimmed clip for RIFE…");
 
